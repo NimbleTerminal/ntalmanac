@@ -199,11 +199,17 @@ func fK2(a *astro) float64 {
 	return math.Sqrt(0.2523*pow4(math.Sin(I))+0.0367*sq(math.Sin(I))*math.Cos(2*nu)+0.0013) / mean
 }
 
-// M1: eq. 206, 207, 195.
+// M1: f(M1) = f(O1)/Qa (Schureman eq. 206), with
+//
+//	1/Qa = sqrt(1/4 + 3/2·cos I·cos 2P / cos²(½I) + 9/4·cos²I / cos⁴(½I))
+//
+// (eq. 207). The middle term divides by cos²(½I); pytides, which this table
+// otherwise follows, has cos^½(½I) there, a bug.
 func fM1(a *astro) float64 {
 	P, I := a.P*d2r, a.I*d2r
-	qInv := math.Sqrt(0.25 + 1.5*math.Cos(I)*math.Cos(2*P)/math.Sqrt(math.Cos(0.5*I)) +
-		2.25*sq(math.Cos(I))/pow4(math.Cos(0.5*I)))
+	c := math.Cos(0.5 * I)
+	qInv := math.Sqrt(0.25 + 1.5*math.Cos(I)*math.Cos(2*P)/sq(c) +
+		2.25*sq(math.Cos(I))/pow4(c))
 	return fO1(a) * qInv
 }
 
@@ -330,18 +336,31 @@ type yearTable struct {
 }
 
 var (
-	yearCacheMu sync.Mutex
+	yearCacheMu sync.RWMutex
 	yearCache   = map[int]*yearTable{}
 )
 
 // yearConstants returns the per-year V0+u and f for every constituent in the
-// nodal table: V0 at 00:00 UTC January 1 of year, f and u at mid-year.
+// nodal table: V0 at 00:00 UTC January 1 of year, f and u at mid-year. The
+// result is cached and read-only; hits take only a read lock.
 func yearConstants(year int) *yearTable {
-	yearCacheMu.Lock()
-	defer yearCacheMu.Unlock()
-	if yt, ok := yearCache[year]; ok {
+	yearCacheMu.RLock()
+	yt, ok := yearCache[year]
+	yearCacheMu.RUnlock()
+	if ok {
 		return yt
 	}
+	yt = computeYearConstants(year)
+	yearCacheMu.Lock()
+	defer yearCacheMu.Unlock()
+	if prev, ok := yearCache[year]; ok {
+		return prev // another goroutine got there first
+	}
+	yearCache[year] = yt
+	return yt
+}
+
+func computeYearConstants(year int) *yearTable {
 	start := time.Date(year, 1, 1, 0, 0, 0, 0, time.UTC)
 	end := time.Date(year+1, 1, 1, 0, 0, 0, 0, time.UTC)
 	a0 := astroAt(start)
@@ -356,6 +375,5 @@ func yearConstants(year int) *yearTable {
 		}
 		yt.args[name] = yearArgs{vu: mod360(v + u), f: f}
 	}
-	yearCache[year] = yt
 	return yt
 }

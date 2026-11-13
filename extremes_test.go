@@ -1,0 +1,306 @@
+// Copyright (c) 2026 Neomantra Corp.
+
+package nttide
+
+import (
+	"math"
+	"testing"
+	"time"
+)
+
+// noaaWindow returns the NOAA hilo rows with from <= T < to.
+func noaaWindow(rows []noaaPrediction, from, to time.Time) []noaaPrediction {
+	var out []noaaPrediction
+	for _, r := range rows {
+		if !r.T.Before(from) && r.T.Before(to) {
+			out = append(out, r)
+		}
+	}
+	return out
+}
+
+// compareExtremes checks got against NOAA hilo rows: same count, and for each
+// pair the same kind, |Δt| <= 6 min and |Δh| <= 0.03 m (spec accuracy).
+func compareExtremes(t *testing.T, label string, got []Event, want []noaaPrediction) {
+	t.Helper()
+	if len(got) != len(want) {
+		t.Errorf("%s: %d extremes, NOAA has %d", label, len(got), len(want))
+		n := min(len(got), len(want))
+		for i := 0; i < n; i++ {
+			if got[i].Time.Sub(want[i].T).Abs() > 30*time.Minute {
+				t.Logf("%s: first mismatch at index %d: got %s, NOAA %s", label, i, got[i].Time.Format(time.RFC3339), want[i].T.Format(time.RFC3339))
+				break
+			}
+		}
+		return
+	}
+	var maxDt time.Duration
+	var maxDh float64
+	for i, w := range want {
+		g := got[i]
+		wantKind := High
+		if w.Type == "L" {
+			wantKind = Low
+		}
+		if g.Kind != wantKind {
+			t.Errorf("%s: event %d at %s: kind %v, NOAA %v", label, i, w.T.Format(time.RFC3339), g.Kind, wantKind)
+		}
+		if g.Time.Location() != time.UTC {
+			t.Errorf("%s: event %d time is not UTC: %v", label, i, g.Time.Location())
+		}
+		dt := g.Time.Sub(w.T).Abs()
+		dh := math.Abs(g.Height - w.V)
+		maxDt, maxDh = max(maxDt, dt), max(maxDh, dh)
+		if dt > 6*time.Minute {
+			t.Errorf("%s: event %d: time %s vs NOAA %s (Δt %v > 6m)", label, i, g.Time.Format(time.RFC3339), w.T.Format(time.RFC3339), dt)
+		}
+		if dh > 0.03 {
+			t.Errorf("%s: event %d at %s: height %.3f vs NOAA %.3f (Δh %.3f > 0.03)", label, i, w.T.Format(time.RFC3339), g.Height, w.V, dh)
+		}
+	}
+	t.Logf("%s: %d extremes, max |Δt| %v, max |Δh| %.4f m", label, len(want), maxDt, maxDh)
+}
+
+func testExtremesYear(t *testing.T, year int, name string) {
+	rows := loadNOAAPredictions(t, name)
+	from := time.Date(year, 1, 1, 0, 0, 0, 0, time.UTC)
+	to := time.Date(year+1, 1, 1, 0, 0, 0, 0, time.UTC)
+	got, err := Stamford().Extremes(from, to, "MLLW")
+	if err != nil {
+		t.Fatal(err)
+	}
+	compareExtremes(t, name, got, noaaWindow(rows, from, to))
+}
+
+func TestExtremesMatchNOAA2026(t *testing.T) { testExtremesYear(t, 2026, "hilo-2026.json") }
+func TestExtremesMatchNOAA2031(t *testing.T) { testExtremesYear(t, 2031, "hilo-2031.json") }
+
+// NOAA's per-year constants make Height step at 00:00 UTC on January 1
+// (3.3 mm into 2027, -13.8 mm into 2038). That step must not appear as an
+// extreme; each side of the boundary uses its own year's curve. 2037/2038 is
+// the hard case: a high water falls three minutes before the boundary.
+func TestExtremesAcrossNewYear(t *testing.T) {
+	cases := []struct {
+		files    []string
+		from, to time.Time
+		minWant  int
+	}{
+		{[]string{"hilo-2026.json", "hilo-2027-01.json"},
+			time.Date(2026, 12, 31, 0, 0, 0, 0, time.UTC), time.Date(2027, 1, 3, 0, 0, 0, 0, time.UTC), 8},
+		{[]string{"hilo-2037-12-to-2038-01.json"},
+			time.Date(2037, 12, 30, 0, 0, 0, 0, time.UTC), time.Date(2038, 1, 3, 0, 0, 0, 0, time.UTC), 10},
+	}
+	for _, c := range cases {
+		var rows []noaaPrediction
+		for _, f := range c.files {
+			rows = append(rows, loadNOAAPredictions(t, f)...)
+		}
+		got, err := Stamford().Extremes(c.from, c.to, "MLLW")
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := noaaWindow(rows, c.from, c.to)
+		if len(want) < c.minWant {
+			t.Fatalf("%s: oracle window has only %d events", c.files, len(want))
+		}
+		compareExtremes(t, c.from.Format("2006-01-02")+".."+c.to.Format("2006-01-02"), got, want)
+	}
+
+	// A narrow range straddling 2027-01-01 00:00Z, in which NOAA has no
+	// event, must be empty too.
+	got, err := Stamford().Extremes(time.Date(2026, 12, 31, 23, 0, 0, 0, time.UTC), time.Date(2027, 1, 1, 1, 0, 0, 0, time.UTC), "MLLW")
+	if err != nil || len(got) != 0 {
+		t.Errorf("range straddling 2027-01-01 00:00Z: got %v, %v; want no events", got, err)
+	}
+}
+
+func TestExtremesRangeEdges(t *testing.T) {
+	s := Stamford()
+	day := time.Date(2026, 6, 10, 0, 0, 0, 0, time.UTC)
+	evs, err := s.Extremes(day, day.Add(48*time.Hour), "MLLW")
+	if err != nil || len(evs) < 6 {
+		t.Fatalf("Extremes over two days: %d events, err %v", len(evs), err)
+	}
+	for i := 1; i < len(evs); i++ {
+		if !evs[i].Time.After(evs[i-1].Time) || evs[i].Kind == evs[i-1].Kind {
+			t.Fatalf("events %d, %d not strictly increasing and alternating: %v, %v", i-1, i, evs[i-1], evs[i])
+		}
+	}
+	prev, e, next := evs[2], evs[3], evs[4]
+
+	// from == event time: included.
+	got, err := s.Extremes(e.Time, next.Time.Add(-time.Minute), "MLLW")
+	if err != nil || len(got) != 1 || !got[0].Time.Equal(e.Time) {
+		t.Errorf("from == event: got %v, %v; want exactly %v", got, err, e)
+	}
+	// to == event time: excluded.
+	got, err = s.Extremes(prev.Time.Add(time.Minute), e.Time, "MLLW")
+	if err != nil || len(got) != 0 {
+		t.Errorf("to == event: got %v, %v; want none", got, err)
+	}
+	got, err = s.Extremes(prev.Time, e.Time, "MLLW")
+	if err != nil || len(got) != 1 || !got[0].Time.Equal(prev.Time) {
+		t.Errorf("[prev, e): got %v, %v; want exactly %v", got, err, prev)
+	}
+	// A 3-hour window with no extreme: empty, no error.
+	got, err = s.Extremes(e.Time.Add(time.Hour), e.Time.Add(4*time.Hour), "MLLW")
+	if err != nil || len(got) != 0 {
+		t.Errorf("3 h window between events: got %v, %v; want none", got, err)
+	}
+	// from == to: empty. from > to: error.
+	got, err = s.Extremes(e.Time, e.Time, "MLLW")
+	if err != nil || len(got) != 0 {
+		t.Errorf("from == to: got %v, %v; want none", got, err)
+	}
+	if _, err := s.Extremes(day.Add(time.Hour), day, "MLLW"); err == nil {
+		t.Error("from > to: want an error")
+	}
+	if _, err := s.Extremes(day, day.Add(time.Hour), "NAVD"); err == nil {
+		t.Error("unknown datum: want an error")
+	}
+	// Non-UTC input gives the same events, in UTC.
+	ny, err := time.LoadLocation("America/New_York")
+	if err != nil {
+		t.Skip("no tz database:", err)
+	}
+	got, err = s.Extremes(day.In(ny), day.Add(48*time.Hour).In(ny), "MLLW")
+	if err != nil || len(got) != len(evs) || !got[0].Time.Equal(evs[0].Time) || got[0].Time.Location() != time.UTC {
+		t.Errorf("non-UTC range: %d events (want %d), err %v", len(got), len(evs), err)
+	}
+}
+
+func TestExtremesDatum(t *testing.T) {
+	s := Stamford()
+	from := time.Date(2026, 6, 10, 0, 0, 0, 0, time.UTC)
+	a, err := s.Extremes(from, from.Add(24*time.Hour), "MLLW")
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := s.Extremes(from, from.Add(24*time.Hour), "MHW")
+	if err != nil || len(a) != len(b) {
+		t.Fatalf("MHW: %d events, err %v; MLLW has %d", len(b), err, len(a))
+	}
+	off := s.Datums["MHW"] - s.Datums["MLLW"]
+	for i := range a {
+		if !a[i].Time.Equal(b[i].Time) || math.Abs(a[i].Height-off-b[i].Height) > 1e-9 {
+			t.Errorf("event %d: MLLW %v, MHW %v, offset %v", i, a[i], b[i], off)
+		}
+	}
+}
+
+func TestEventKindString(t *testing.T) {
+	if High.String() != "high" || Low.String() != "low" {
+		t.Errorf("String: %q, %q", High, Low)
+	}
+}
+
+// 2026-06-12 15:27 EDT, the photo moment: it falls on a low water, so the
+// rate is near zero and Next is the low half a minute later.
+func TestStatePhotoMoment(t *testing.T) {
+	s := Stamford()
+	ny, err := time.LoadLocation("America/New_York")
+	if err != nil {
+		t.Skip("no tz database:", err)
+	}
+	tm := time.Date(2026, 6, 12, 15, 27, 0, 0, ny)
+	st, err := s.State(tm, "MLLW")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Logf("%+v", st)
+	if !st.Time.Equal(tm) || st.Time.Location() != time.UTC {
+		t.Errorf("State.Time = %v, want %v in UTC", st.Time, tm)
+	}
+	// NOAA 6-minute values at 15:24 and 15:30 EDT (19:24 and 19:30 UTC).
+	var noaa []float64
+	for _, r := range loadNOAAPredictions(t, "6min-2026-06.json") {
+		if r.T.Equal(time.Date(2026, 6, 12, 19, 24, 0, 0, time.UTC)) || r.T.Equal(time.Date(2026, 6, 12, 19, 30, 0, 0, time.UTC)) {
+			noaa = append(noaa, r.V)
+		}
+	}
+	if len(noaa) != 2 {
+		t.Fatalf("found %d NOAA rows around 15:27 EDT, want 2", len(noaa))
+	}
+	if want := (noaa[0] + noaa[1]) / 2; math.Abs(st.Height-want) > 0.03 {
+		t.Errorf("Height %.3f, NOAA mid %.3f (rows %v)", st.Height, want, noaa)
+	}
+	if !st.Prev.Time.Before(st.Time) && !st.Prev.Time.Equal(st.Time) || !st.Next.Time.After(st.Time) {
+		t.Errorf("Prev %v / Next %v do not straddle %v", st.Prev.Time, st.Next.Time, st.Time)
+	}
+	if st.Prev.Kind == st.Next.Kind {
+		t.Errorf("Prev and Next are both %v", st.Prev.Kind)
+	}
+	if st.Rising != (st.RateMPerHour > 0) {
+		t.Errorf("Rising = %v but rate = %v", st.Rising, st.RateMPerHour)
+	}
+	if st.Rising != (st.Next.Kind == High) {
+		t.Errorf("Rising = %v but Next is a %v", st.Rising, st.Next.Kind)
+	}
+}
+
+// The rate is the analytic derivative of Height; check it against a
+// central difference, and Prev/Next/Rising for consistency over a day.
+func TestStateRateAndNeighbors(t *testing.T) {
+	s := Stamford()
+	start := time.Date(2026, 9, 3, 0, 0, 0, 0, time.UTC)
+	for m := 0; m < 24*60; m += 37 {
+		tm := start.Add(time.Duration(m) * time.Minute)
+		st, err := s.State(tm, "MLLW")
+		if err != nil {
+			t.Fatal(err)
+		}
+		h, _ := s.Height(tm, "MLLW")
+		if st.Height != h {
+			t.Errorf("%s: State.Height %v != Height %v", tm, st.Height, h)
+		}
+		lo, _ := s.Height(tm.Add(-time.Minute), "MLLW")
+		hi, _ := s.Height(tm.Add(time.Minute), "MLLW")
+		if fd := (hi - lo) / (2.0 / 60); math.Abs(fd-st.RateMPerHour) > 1e-4 {
+			t.Errorf("%s: rate %.6f m/h, central difference %.6f", tm, st.RateMPerHour, fd)
+		}
+		if st.Prev.Time.After(tm) || !st.Next.Time.After(tm) || st.Prev.Kind == st.Next.Kind {
+			t.Errorf("%s: Prev %v, Next %v", tm, st.Prev, st.Next)
+		}
+		if st.Rising != (st.Next.Kind == High) {
+			t.Errorf("%s: Rising = %v, Next %v", tm, st.Rising, st.Next.Kind)
+		}
+		if st.Rising && (st.Prev.Height > st.Height || st.Next.Height < st.Height) ||
+			!st.Rising && (st.Prev.Height < st.Height || st.Next.Height > st.Height) {
+			t.Errorf("%s: height %.3f not between Prev %.3f and Next %.3f", tm, st.Height, st.Prev.Height, st.Next.Height)
+		}
+	}
+}
+
+func TestStateAcrossNewYear(t *testing.T) {
+	s := Stamford()
+	tm := time.Date(2026, 12, 31, 23, 50, 0, 0, time.UTC)
+	st, err := s.State(tm, "MLLW")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// NOAA: high 2026-12-31 22:42 (1.939), low 2027-01-01 04:52 (0.127).
+	if d := st.Prev.Time.Sub(time.Date(2026, 12, 31, 22, 42, 0, 0, time.UTC)).Abs(); d > 6*time.Minute || st.Prev.Kind != High {
+		t.Errorf("Prev = %v, want the 22:42 high", st.Prev)
+	}
+	if d := st.Next.Time.Sub(time.Date(2027, 1, 1, 4, 52, 0, 0, time.UTC)).Abs(); d > 6*time.Minute || st.Next.Kind != Low {
+		t.Errorf("Next = %v, want the 04:52 low", st.Next)
+	}
+	if st.Rising {
+		t.Error("falling after a high: Rising = true")
+	}
+}
+
+func TestStateErrors(t *testing.T) {
+	tm := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	if _, err := Stamford().State(tm, "NAVD"); err == nil {
+		t.Error("unknown datum: want an error")
+	}
+	s := Stamford()
+	s.Constituents = append(s.Constituents, Constituent{Name: "XYZ9", Amplitude: 0.1, Speed: 12.3})
+	if _, err := s.State(tm, "MLLW"); err == nil {
+		t.Error("unknown constituent: want an error")
+	}
+	if _, err := s.Extremes(tm, tm.Add(24*time.Hour), "MLLW"); err == nil {
+		t.Error("Extremes with unknown constituent: want an error")
+	}
+}

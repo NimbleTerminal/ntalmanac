@@ -8,6 +8,7 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -155,11 +156,34 @@ func TestHeightNonUTCInput(t *testing.T) {
 	if err != nil {
 		t.Skip("no tz database:", err)
 	}
-	u := time.Date(2026, 3, 8, 7, 30, 0, 0, time.UTC)
-	a, _ := s.Height(u, "MLLW")
-	b, _ := s.Height(u.In(ny), "MLLW")
-	if a != b {
-		t.Errorf("Height depends on location: %v vs %v", a, b)
+	for _, u := range []time.Time{
+		time.Date(2026, 3, 8, 7, 30, 0, 0, time.UTC),
+		// 2026-12-31 20:00 EST is 2027-01-01 01:00 UTC: 2027's constants.
+		time.Date(2026, 12, 31, 20, 0, 0, 0, ny),
+	} {
+		a, err := s.Height(u.UTC(), "MLLW")
+		if err != nil {
+			t.Fatal(err)
+		}
+		b, err := s.Height(u.In(ny), "MLLW")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if a != b {
+			t.Errorf("%s: Height depends on location: %v vs %v", u, a, b)
+		}
+	}
+	// The New York clock still reads 2026, but the instant is in 2027.
+	inNY := time.Date(2026, 12, 31, 20, 0, 0, 0, ny)
+	got, _ := s.Height(inNY, "MLLW")
+	want, _, _ := s.harmonic(yearConstants(2027), inNY.UTC())
+	off, _ := s.DatumOffset("MLLW")
+	if got != want-off {
+		t.Errorf("Height at 2026-12-31 20:00 EST = %v, want 2027 constants' %v", got, want-off)
+	}
+	old, _, _ := s.harmonic(yearConstants(2026), inNY.UTC())
+	if got == old-off {
+		t.Error("Height used 2026's constants for an instant in 2027")
 	}
 }
 
@@ -192,6 +216,24 @@ func TestNodalTableSpeeds(t *testing.T) {
 		tol := math.Max(2*float64(math.Nextafter32(f, math.MaxFloat32)-f), 1e-7)
 		if got := n.speed(); math.Abs(got-c.Speed) > tol {
 			t.Errorf("%s: Doodson speed %.7f, NOAA %.7f", c.Name, got, c.Speed)
+		}
+	}
+}
+
+// Concurrent first use of a year must be safe and yield one shared table
+// (run with -race).
+func TestYearConstantsConcurrent(t *testing.T) {
+	const year = 2061
+	var wg sync.WaitGroup
+	got := make([]*yearTable, 16)
+	for i := range got {
+		wg.Add(1)
+		go func() { defer wg.Done(); got[i] = yearConstants(year) }()
+	}
+	wg.Wait()
+	for _, g := range got {
+		if g != got[0] {
+			t.Fatal("yearConstants returned different tables for one year")
 		}
 	}
 }
