@@ -46,6 +46,22 @@ func run(args []string, stdout, stderr io.Writer, now func() time.Time) int {
 		}
 		return 2
 	}
+	set := map[string]bool{}
+	fs.Visit(func(f *flag.Flag) { set[f.Name] = true })
+	if set["lat"] != set["lon"] {
+		fmt.Fprintln(stderr, "nttide: -lat and -lon must be given together")
+		return 2
+	}
+	if set["lat"] {
+		if !(*lat >= -90 && *lat <= 90) || !(*lon >= -180 && *lon <= 180) {
+			fmt.Fprintf(stderr, "nttide: -lat %v, -lon %v out of range (latitude -90..90, longitude -180..180)\n", *lat, *lon)
+			return 2
+		}
+		if *harconFile == "" {
+			fmt.Fprintln(stderr, "nttide: -lat and -lon apply only to a custom station (-harcon and -datums)")
+			return 2
+		}
+	}
 	if fs.NArg() > 0 {
 		fmt.Fprintf(stderr, "nttide: unexpected argument %q\n", fs.Arg(0))
 		return 2
@@ -76,7 +92,7 @@ func run(args []string, stdout, stderr io.Writer, now func() time.Time) int {
 			fmt.Fprintf(stderr, "%v\n", err)
 			return 1
 		}
-		if *lat != 0 || *lon != 0 {
+		if set["lat"] {
 			st.Lat, st.Lon = *lat, *lon
 		}
 	case *stationID == embeddedStation:
@@ -160,6 +176,11 @@ func clock(t time.Time, ok bool, loc *time.Location) string {
 }
 
 // minute formats t as local HH:MM, rounded to the nearest minute as NOAA and USNO round theirs.
+// An event in the last 30 s of its day would round to 00:00 of the next day, so it prints as 24:00.
 func minute(t time.Time, loc *time.Location) string {
-	return t.Round(time.Minute).In(loc).Format("15:04")
+	r := t.Round(time.Minute).In(loc)
+	if r.After(t) && r.Day() != t.In(loc).Day() {
+		return "24:00"
+	}
+	return r.Format("15:04")
 }

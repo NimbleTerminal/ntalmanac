@@ -88,7 +88,7 @@ Stamford Harbor (8469198) · 2026-06-12 (Fri) · heights m above MLLW
   moon: waning crescent 9%  rise 02:49  set 18:00
 ```
 
-Times are America/New_York, rounded to the minute. A moon event that does not occur that day prints as `—`. An unknown `-datum` exits 1 and lists the available ones. Without `-lat` and `-lon`, a custom station prints tides only.
+All times print in America/New_York, rounded to the minute (an event in the last 30 seconds of a day prints as `24:00`). The moon phase line is the phase at local noon. A moon event that does not occur that day prints as `—`. An unknown `-datum` exits 1 and lists the available ones. `-lat` and `-lon` (given together, custom stations only) enable the sun and moon lines; without them a custom station prints tides only.
 
 ## Accuracy
 

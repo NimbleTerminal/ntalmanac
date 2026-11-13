@@ -63,7 +63,7 @@ func TestCLIDSTDays(t *testing.T) {
 		}
 		// The semidiurnal period is 12.42 h, so a 23 to 25 hour day holds 4 or 5 extremes
 		// at most and normally 4.
-		if tides < 3 || tides > 5 {
+		if tides < 4 || tides > 5 {
 			t.Errorf("%s (%d h): %d tide events:\n%s", tc.date, tc.hours, tides, out)
 		}
 		seen := map[string]bool{}
@@ -141,6 +141,11 @@ func TestCLIBadArgs(t *testing.T) {
 		{"-days", "0"},
 		{"-harcon", "x.json"},
 		{"-bogus"},
+		{"-harcon", "h", "-datums", "d", "-lat", "41"},  // lat without lon
+		{"-harcon", "h", "-datums", "d", "-lon", "-73"}, // lon without lat
+		{"-harcon", "h", "-datums", "d", "-lat", "91", "-lon", "0"},
+		{"-harcon", "h", "-datums", "d", "-lat", "0", "-lon", "181"},
+		{"-lat", "41", "-lon", "-73"}, // no custom station
 	} {
 		if _, _, code := runCLI(t, args...); code != 2 {
 			t.Errorf("%v: exit %d, want 2", args, code)
@@ -166,5 +171,48 @@ func TestCLICustomStation(t *testing.T) {
 		"-harcon", "../../stations/8469198/harcon.json", "-datums", "../../stations/8469198/datums.json")
 	if !strings.Contains(out, "sunrise 05:2") {
 		t.Errorf("-lat/-lon not used:\n%s", out)
+	}
+}
+
+func TestMinute(t *testing.T) {
+	loc, err := time.LoadLocation("America/New_York")
+	if err != nil {
+		t.Fatal(err)
+	}
+	d := func(h, m, s, ns int) time.Time { return time.Date(2026, 6, 12, h, m, s, ns, loc) }
+	for _, tc := range []struct {
+		t    time.Time
+		want string
+	}{
+		{d(23, 59, 29, 0), "23:59"},
+		{d(23, 59, 30, 0), "24:00"},
+		{d(23, 59, 59, 0), "24:00"},
+		{d(0, 0, 29, 0), "00:00"},
+		{d(0, 0, 30, 0), "00:01"},
+		{d(12, 34, 29, 999), "12:34"},
+		{d(12, 34, 30, 0).UTC(), "12:35"}, // any zone in, New York out
+	} {
+		if got := minute(tc.t, loc); got != tc.want {
+			t.Errorf("minute(%s) = %s, want %s", tc.t.Format("15:04:05.999"), got, tc.want)
+		}
+	}
+}
+
+// TestCLIDSTGolden pins the whole day table across a daylight-saving change. Each line was checked
+// against NOAA hilo-2026.json (converted to America/New_York; NOAA rounds to the minute) and
+// USNO rstt-2026-*.json.
+func TestCLIDSTGolden(t *testing.T) {
+	for _, date := range []string{"2026-03-08", "2026-11-01"} {
+		out, errOut, code := runCLI(t, "-date", date)
+		if code != 0 || errOut != "" {
+			t.Fatalf("%s: exit %d, stderr %q", date, code, errOut)
+		}
+		want, err := os.ReadFile("testdata/" + date + ".golden")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if out != string(want) {
+			t.Errorf("%s: output differs from golden\ngot:\n%s\nwant:\n%s", date, out, want)
+		}
 	}
 }
