@@ -101,9 +101,10 @@ var stationIDRe = regexp.MustCompile(`/stations/([^/.]+)[/.]`)
 // Datums keeps only levels: STND, MHHW, MHW, DTL, MTL, MSL, MLW, MLLW and
 // NAVD88 from the datums list, plus the payload's top-level LAT and HAT when
 // they are present and not null. NOAA's ranges and intervals (GT, MN, DHQ,
-// DLQ, HWI, LWI) are dropped. A level whose value is null or missing is an
-// error rather than a silent 0. The datums must include MSL, since
-// DatumOffset converts relative to it. A payload whose "units" field is
+// DLQ, HWI, LWI) are dropped. A level whose value is null or missing is left
+// out rather than read as 0, so asking for it later is an error naming it.
+// The datums must include a non-null MSL, since predictions are computed
+// about it. A payload whose "units" field is
 // present must say "meters" (units=metric); feet are rejected.
 func ParseNOAA(harcon, datums []byte) (*Station, error) {
 	var h noaaHarcon
@@ -171,7 +172,10 @@ func ParseNOAA(harcon, datums []byte) (*Station, error) {
 			continue
 		}
 		if v.Value == nil {
-			return nil, fmt.Errorf("nttide: datum %q has a null or missing value", v.Name)
+			if v.Name == MSL {
+				return nil, errors.New(`nttide: datum "MSL" has a null or missing value`)
+			}
+			continue // unavailable; DatumOffset names it if asked for
 		}
 		s.Datums[v.Name] = *v.Value
 	}

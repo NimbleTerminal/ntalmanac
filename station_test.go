@@ -240,8 +240,9 @@ func TestParseNOAABadValues(t *testing.T) {
 		harcon, datums []byte
 		want           []string // substrings of the error
 	}{
-		{"null level", harcon(m2), []byte(`{"datums":[{"name":"MSL","value":3.175},{"name":"MLLW","value":null}]}`), []string{`"MLLW"`, "null"}},
-		{"missing level value", harcon(m2), []byte(`{"datums":[{"name":"MSL","value":3.175},{"name":"MHW"}]}`), []string{`"MHW"`}},
+		// Predictions are computed about MSL, so a null MSL is fatal.
+		{"null MSL", harcon(m2), []byte(`{"datums":[{"name":"MSL","value":null},{"name":"MLLW","value":2.004}]}`), []string{`"MSL"`, "null"}},
+		{"missing MSL value", harcon(m2), []byte(`{"datums":[{"name":"MSL"},{"name":"MLLW","value":2.004}]}`), []string{`"MSL"`, "null"}},
 		{"unknown constituents", harcon(m2, `{"name":"XX9","amplitude":0.1,"phase_GMT":0,"speed":30}`, `{"name":"m2","amplitude":0.1,"phase_GMT":0,"speed":28.98}`), []byte(goodDatums), []string{`"XX9"`, `"m2"`, "nodal table"}},
 		{"duplicate constituent", harcon(m2, k1, m2), []byte(goodDatums), []string{`"M2"`, "duplicate"}},
 		{"empty name", harcon(m2, `{"name":"","amplitude":0.1,"phase_GMT":0,"speed":30}`), []byte(goodDatums), []string{"no name"}},
@@ -259,8 +260,24 @@ func TestParseNOAABadValues(t *testing.T) {
 			}
 		})
 	}
+	// Any other null or missing level is skipped: the station loads, and asking
+	// for that datum is an error naming it and listing the available levels.
+	s, err := ParseNOAA(harcon(m2), []byte(`{"datums":[{"name":"MSL","value":3.175},{"name":"MLLW","value":2.004},{"name":"NAVD88","value":null},{"name":"MHW"}]}`))
+	if err != nil {
+		t.Fatalf("null NAVD88: %v", err)
+	}
+	if got := s.datumNames(); strings.Join(got, ",") != "MLLW,MSL" {
+		t.Errorf("datums = %v, want MLLW, MSL", got)
+	}
+	for _, name := range []string{NAVD88, MHW} {
+		_, err := s.DatumOffset(name)
+		if err == nil || !strings.Contains(err.Error(), `"`+name+`"`) || !strings.Contains(err.Error(), "available: MLLW, MSL") {
+			t.Errorf("DatumOffset(%s): err = %v, want one naming it and listing MLLW, MSL", name, err)
+		}
+	}
+
 	// Null non-level entries (ranges, intervals) and a null top-level LAT/HAT are ignored.
-	s, err := ParseNOAA(harcon(m2, k1), []byte(`{"LAT":null,"HAT":4.9,"datums":[{"name":"MSL","value":3},{"name":"GT","value":null}]}`))
+	s, err = ParseNOAA(harcon(m2, k1), []byte(`{"LAT":null,"HAT":4.9,"datums":[{"name":"MSL","value":3},{"name":"GT","value":null}]}`))
 	if err != nil {
 		t.Fatal(err)
 	}
