@@ -8,16 +8,22 @@ import (
 	"time"
 )
 
-// EventKind says whether an extreme is a high or a low water.
+// EventKind says whether an extreme is a high or a low water. The zero
+// value is Unknown, so a zero Event is never mistaken for a high water.
 type EventKind int
 
 const (
-	High EventKind = iota
-	Low
+	Unknown EventKind = iota // not a reported extreme (the zero value)
+	High                     // high water: a local maximum of the height
+	Low                      // low water: a local minimum of the height
 )
 
+// String returns "unknown", "high" or "low", or "EventKind(n)" for any
+// other value.
 func (k EventKind) String() string {
 	switch k {
+	case Unknown:
+		return "unknown"
 	case High:
 		return "high"
 	case Low:

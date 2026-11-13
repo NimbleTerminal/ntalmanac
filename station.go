@@ -42,11 +42,13 @@ type Constituent struct {
 	Speed     float64 // degrees per hour
 }
 
-// Station is a NOAA harmonic tide station.
+// Station is a NOAA harmonic tide station. Its methods only read it, so a
+// Station is safe for concurrent use as long as nothing mutates it.
 type Station struct {
-	ID, Name     string
+	ID           string             // NOAA station id, e.g. "8469198"
+	Name         string             // station name, e.g. "Stamford Harbor"
 	Lat, Lon     float64            // degrees north, degrees east
-	Datums       map[string]float64 // meters above station datum (STND), by NOAA name
+	Datums       map[string]float64 // levels in meters above station datum (STND), by NOAA name (see MLLW etc.)
 	Constituents []Constituent
 	Source       string // where the data came from
 }

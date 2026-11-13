@@ -189,8 +189,19 @@ func TestExtremesDatum(t *testing.T) {
 }
 
 func TestEventKindString(t *testing.T) {
-	if High.String() != "high" || Low.String() != "low" {
-		t.Errorf("String: %q, %q", High, Low)
+	var zero EventKind
+	if zero != Unknown || Unknown.String() != "unknown" || High.String() != "high" || Low.String() != "low" {
+		t.Errorf("String: zero %q, Unknown %q, High %q, Low %q", zero, Unknown, High, Low)
+	}
+	if High == Unknown || Low == Unknown || High == Low {
+		t.Errorf("kinds collide: Unknown %d, High %d, Low %d", Unknown, High, Low)
+	}
+	if got := EventKind(9).String(); got != "EventKind(9)" {
+		t.Errorf("EventKind(9).String() = %q", got)
+	}
+	// A zero Event is not a high water.
+	if (Event{}).Kind == High {
+		t.Error("zero Event has Kind High")
 	}
 }
 
