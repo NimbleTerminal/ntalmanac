@@ -20,6 +20,8 @@ type SunTimes struct {
 
 // MoonTimes are the Moon's rise and set on one local calendar day. All times are UTC. When the
 // Moon does not rise (or set) on the day, HasRise (HasSet) is false and Rise (Set) is zero.
+// On a 25-hour day (daylight saving ends) the Moon can rise or set twice; only the first of each
+// is reported.
 type MoonTimes struct {
 	Rise, Set       time.Time
 	HasRise, HasSet bool

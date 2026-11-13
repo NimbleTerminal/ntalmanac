@@ -19,7 +19,8 @@ import (
 // Position is a body's place in the observer's sky.
 type Position struct {
 	// Altitude above the horizon in degrees, in [−90, 90]. It is apparent altitude: standard
-	// atmospheric refraction is added when the geometric altitude is above −1°.
+	// atmospheric refraction is added when the geometric altitude is above −1°, tapering to none
+	// at −2° so the altitude has no jump.
 	Altitude float64
 	// Azimuth in degrees clockwise from true north, in [0, 360).
 	Azimuth float64
@@ -34,9 +35,10 @@ type Phase struct {
 	Illumination float64
 	// Waxing is true from new moon to full moon.
 	Waxing bool
-	// Name is one of the eight conventional phase names, each spanning 45° of elongation centered
-	// on its primary phase: "new moon", "waxing crescent", "first quarter", "waxing gibbous",
-	// "full moon", "waning gibbous", "last quarter", "waning crescent".
+	// Name is one of eight phase names. The primary names "new moon", "first quarter", "full moon"
+	// and "last quarter" apply within ±6° of elongation (about ±12 h) of the primary phase;
+	// otherwise the Moon is "waxing crescent", "waxing gibbous", "waning gibbous" or
+	// "waning crescent".
 	Name string
 }
 
@@ -53,9 +55,22 @@ const (
 	earthRadius  = 6378.14 // km, Meeus
 )
 
-var phaseNames = [8]string{
-	"new moon", "waxing crescent", "first quarter", "waxing gibbous",
-	"full moon", "waning gibbous", "last quarter", "waning crescent",
+var (
+	primaryPhases = [4]string{"new moon", "first quarter", "full moon", "last quarter"}
+	// intermediatePhases[q] lies between primaryPhases[q] and primaryPhases[q+1].
+	intermediatePhases = [4]string{"waxing crescent", "waxing gibbous", "waning gibbous", "waning crescent"}
+)
+
+// primaryPhaseWindow is how far (degrees of elongation) from a primary phase its name applies.
+const primaryPhaseWindow = 6.0
+
+// phaseName names the phase at Moon−Sun elongation e in [0, 360).
+func phaseName(e float64) string {
+	q := math.Round(e / 90)
+	if math.Abs(e-q*90) <= primaryPhaseWindow {
+		return primaryPhases[int(q)%4]
+	}
+	return intermediatePhases[int(e/90)]
 }
 
 func sind(x float64) float64 { return math.Sin(x * deg2rad) }
@@ -141,14 +156,23 @@ func horizontal(jd, ra, dec, lat, lon float64) (alt, az, hourAngle float64) {
 	return alt, norm360(az), H
 }
 
-// refraction returns the atmospheric refraction (degrees) for a geometric altitude, using
-// Sæmundsson's formula; it is zero at or below −1°.
+// saemundsson returns the refraction (degrees) at geometric altitude alt by Sæmundsson's formula.
+func saemundsson(alt float64) float64 {
+	return math.Max(0, 1.02/math.Tan((alt+10.3/(alt+5.11))*deg2rad)/60)
+}
+
+// refraction returns the atmospheric refraction (degrees) for a geometric altitude: Sæmundsson's
+// formula above −1°, tapered linearly to zero between −1° and −2° so that apparent altitude is
+// continuous, and zero below −2°.
 func refraction(alt float64) float64 {
-	if alt <= -1 {
+	switch {
+	case alt > -1:
+		return saemundsson(alt)
+	case alt > -2:
+		return saemundsson(-1) * (alt + 2)
+	default:
 		return 0
 	}
-	r := 1.02 / math.Tan((alt+10.3/(alt+5.11))*deg2rad) / 60
-	return math.Max(r, 0)
 }
 
 func apparent(alt, az float64) Position {
@@ -291,6 +315,6 @@ func MoonPhase(t time.Time) Phase {
 		AgeDays:      elong / 360 * synodicMonth,
 		Illumination: (1 + math.Cos(i)) / 2,
 		Waxing:       elong < 180,
-		Name:         phaseNames[int(norm360(elong+22.5)/45)%8],
+		Name:         phaseName(elong),
 	}
 }

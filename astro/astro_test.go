@@ -377,14 +377,15 @@ func TestMoonPhaseReference(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := map[string]struct {
-		name   string
-		illum  float64
-		waxing bool
+		name          string
+		illum         float64
+		waxing        bool
+		before, after string // Name 24 h before and after the instant
 	}{
-		"New Moon":      {"new moon", 0, false},
-		"First Quarter": {"first quarter", 0.5, true},
-		"Full Moon":     {"full moon", 1, false},
-		"Last Quarter":  {"last quarter", 0.5, false},
+		"New Moon":      {"new moon", 0, false, "waning crescent", "waxing crescent"},
+		"First Quarter": {"first quarter", 0.5, true, "waxing crescent", "waxing gibbous"},
+		"Full Moon":     {"full moon", 1, false, "waxing gibbous", "waning gibbous"},
+		"Last Quarter":  {"last quarter", 0.5, false, "waning gibbous", "waning crescent"},
 	}
 	seen := map[string]int{}
 	for _, p := range raw.Phasedata {
@@ -404,6 +405,11 @@ func TestMoonPhaseReference(t *testing.T) {
 		ph := MoonPhase(at)
 		if ph.Name != w.name || math.Abs(ph.Illumination-w.illum) > 0.02 {
 			t.Errorf("%s %s: %+v, want name %q illumination %.2f ± 0.02", p.Phase, at, ph, w.name, w.illum)
+		}
+		// A primary name is reserved for ±6° of elongation (about ±12 h); a day either side the
+		// Moon carries the intermediate name, so "full moon" is never shown days early.
+		if b, a := MoonPhase(at.Add(-24*time.Hour)).Name, MoonPhase(at.Add(24*time.Hour)).Name; b != w.before || a != w.after {
+			t.Errorf("%s %s: names 24 h before/after = %q/%q, want %q/%q", p.Phase, at, b, a, w.before, w.after)
 		}
 		// Exactly at new and full moon the waxing flag is a coin toss; check it a day after/before.
 		switch p.Phase {
@@ -448,6 +454,29 @@ func TestPositionRanges(t *testing.T) {
 			}
 		}
 	}
+}
+
+// Refraction tapers to zero between −1° and −2° geometric altitude, so the apparent altitude
+// has no pop at −1° (which the sky renderer would show just after sunset). Sampled every second
+// the Sun moves under 0.005°; at the 10 s spacing first suggested its own motion (~0.027°) would
+// exceed 0.01°, so 1 s keeps the 0.01° threshold meaningful. The old abrupt cutoff jumped 0.65°.
+func TestSunAltitudeContinuousAcrossSunset(t *testing.T) {
+	start := time.Date(2026, 6, 13, 0, 20, 0, 0, time.UTC) // 2026-06-12 20:20 EDT, before sunset
+	prev := Sun(start, stamfordLat, stamfordLon).Altitude
+	worst, lowest := 0.0, prev
+	for s := 1; s <= 30*60; s++ {
+		alt := Sun(start.Add(time.Duration(s)*time.Second), stamfordLat, stamfordLon).Altitude
+		worst = math.Max(worst, math.Abs(alt-prev))
+		lowest = math.Min(lowest, alt)
+		prev = alt
+	}
+	if lowest > -2.5 {
+		t.Fatalf("window ends at altitude %.2f°, want it to pass below −2°", lowest)
+	}
+	if worst > 0.01 {
+		t.Errorf("Sun altitude jumped %.4f° between 1 s samples across sunset, want ≤ 0.01°", worst)
+	}
+	t.Logf("largest 1 s altitude step across sunset: %.4f°", worst)
 }
 
 // Meeus, Example 25.a: 1992 October 13, 0h TD, low-precision apparent solar coordinates.
