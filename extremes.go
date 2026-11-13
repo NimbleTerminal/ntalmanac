@@ -4,6 +4,7 @@ package nttide
 
 import (
 	"fmt"
+	"math"
 	"time"
 )
 
@@ -33,12 +34,14 @@ type Event struct {
 }
 
 const (
-	// scanStep is the derivative sampling interval. It is well under the
-	// shortest gap between real extremes (hours), so each sign change of the
-	// derivative brackets exactly one extreme. Sample points are multiples of
-	// scanStep since the Unix epoch, which keeps roots independent of the
-	// requested range and puts 00:00 UTC on January 1 on a sample point.
+	// scanStep is the coarse derivative sampling interval. Sample points are
+	// multiples of scanStep since the Unix epoch, which keeps roots
+	// independent of the requested range and puts 00:00 UTC on January 1 on a
+	// sample point.
 	scanStep = 10 * time.Minute
+	// fineStep is the sampling interval inside any coarse interval that might
+	// hold a root (see Extremes).
+	fineStep = time.Minute
 	// refineTo is the bisection tolerance on an extreme's time.
 	refineTo = time.Millisecond
 )
@@ -47,8 +50,16 @@ const (
 // in time order, with heights in meters above datum. A range shorter than a
 // tidal cycle may return none. It is an error for from to be after to.
 //
-// Extremes are zeros of the analytic derivative of the harmonic sum, found by
-// bracketing sign changes every ten minutes and bisecting to a millisecond.
+// Extremes are zeros of the analytic derivative of the harmonic sum. The
+// derivative is sampled every ten minutes. A root can hide between two
+// samples of the same sign only if the rate dips to zero and back, which
+// needs the nearer endpoint's |rate| to be within K·step of zero, where K =
+// Σ f·H·ω² bounds the rate's slope. Every interval that passes that test, and
+// every interval with a sign change, is resampled every minute; each sign
+// change found is bisected to a millisecond. So two extremes are separated
+// whenever they are at least about a minute apart (closer pairs, a
+// sub-millimeter ripple on a stand, may be reported as one or missed).
+//
 // Height steps at 00:00 UTC on January 1 (see Height), so each sample
 // interval is evaluated with one year's constants; the step itself is never
 // reported as an extreme.
@@ -69,38 +80,67 @@ func (s *Station) Extremes(from, to time.Time, datum string) ([]Event, error) {
 		_, r, _ := s.harmonic(yt, t)
 		return r
 	}
+	// slopeBound is K for one year's constants, in m/h per hour.
+	slopeBound := func(yt *yearTable) float64 {
+		var k float64
+		for _, c := range s.Constituents {
+			w := c.Speed * d2r
+			k += yt.args[c.Name].f * math.Abs(c.Amplitude) * w * w
+		}
+		return k
+	}
 
 	var out []Event
+	crosses := func(ra, rb float64) bool { return (ra > 0 && rb <= 0) || (ra < 0 && rb >= 0) }
+	// emit refines the sign change of the rate in [a, b] and records it.
+	emit := func(yt *yearTable, a, b time.Time, ra float64) {
+		lo, hi := a, b
+		for hi.Sub(lo) > refineTo {
+			mid := lo.Add(hi.Sub(lo) / 2)
+			if (rate(yt, mid) > 0) == (ra > 0) {
+				lo = mid
+			} else {
+				hi = mid
+			}
+		}
+		t := lo.Add(hi.Sub(lo) / 2)
+		if t.Before(from) || !t.Before(to) {
+			return
+		}
+		h, _, _ := s.harmonic(yt, t)
+		kind := Low
+		if ra > 0 {
+			kind = High
+		}
+		out = append(out, Event{Time: t, Height: h - off, Kind: kind})
+	}
+
 	// One interval of margin on the left catches a root that lies exactly on
 	// a sample point at from.
 	a := from.Truncate(scanStep).Add(-scanStep)
 	yt := yearConstants(a.Year())
+	k := slopeBound(yt)
 	ra := rate(yt, a)
 	for a.Before(to) {
 		b := a.Add(scanStep)
 		if y := a.Year(); y != yt.start.Year() {
 			yt = yearConstants(y)
+			k = slopeBound(yt)
 			ra = rate(yt, a)
 		}
 		rb := rate(yt, b) // within a's year, even when b is January 1 00:00
-		if (ra > 0 && rb <= 0) || (ra < 0 && rb >= 0) {
-			lo, hi := a, b
-			for hi.Sub(lo) > refineTo {
-				mid := lo.Add(hi.Sub(lo) / 2)
-				if (rate(yt, mid) > 0) == (ra > 0) {
-					lo = mid
-				} else {
-					hi = mid
+		if math.Min(math.Abs(ra), math.Abs(rb)) <= k*scanStep.Hours() {
+			p, rp := a, ra
+			for p.Before(b) {
+				q := p.Add(fineStep)
+				rq := rb
+				if q.Before(b) {
+					rq = rate(yt, q)
 				}
-			}
-			t := lo.Add(hi.Sub(lo) / 2)
-			if !t.Before(from) && t.Before(to) {
-				h, _, _ := s.harmonic(yt, t)
-				kind := Low
-				if ra > 0 {
-					kind = High
+				if crosses(rp, rq) {
+					emit(yt, p, q, rp)
 				}
-				out = append(out, Event{Time: t, Height: h - off, Kind: kind})
+				p, rp = q, rq
 			}
 		}
 		a, ra = b, rb

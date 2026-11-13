@@ -237,3 +237,38 @@ func TestYearConstantsConcurrent(t *testing.T) {
 		}
 	}
 }
+
+// At an extreme's own time, and a millisecond either side, Prev and Next must
+// straddle t and Rising must follow the sign of the rate.
+func TestStateAtExtremeTimes(t *testing.T) {
+	s := Stamford()
+	from := time.Date(2026, 6, 12, 0, 0, 0, 0, time.UTC)
+	evs, err := s.Extremes(from, from.Add(36*time.Hour), "MLLW")
+	if err != nil || len(evs) < 5 {
+		t.Fatalf("%d extremes, err %v", len(evs), err)
+	}
+	for _, e := range evs[1 : len(evs)-1] {
+		for _, d := range []time.Duration{-time.Millisecond, 0, time.Millisecond} {
+			tm := e.Time.Add(d)
+			st, err := s.State(tm, "MLLW")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if st.Prev.Time.After(tm) || !st.Next.Time.After(tm) {
+				t.Errorf("%s (extreme %s %+v): Prev %v, Next %v do not straddle", tm.Format(time.RFC3339Nano), e.Kind, d, st.Prev.Time, st.Next.Time)
+			}
+			if st.Rising != (st.RateMPerHour > 0) {
+				t.Errorf("%s: Rising = %v, rate = %v", tm.Format(time.RFC3339Nano), st.Rising, st.RateMPerHour)
+			}
+			if st.Prev.Kind == st.Next.Kind {
+				t.Errorf("%s: Prev and Next are both %v", tm.Format(time.RFC3339Nano), st.Prev.Kind)
+			}
+			switch {
+			case d < 0 && st.Next.Kind != e.Kind, d > 0 && st.Prev.Kind != e.Kind:
+				t.Errorf("%s: %+v around a %v: Prev %v, Next %v", tm.Format(time.RFC3339Nano), d, e.Kind, st.Prev.Kind, st.Next.Kind)
+			case d == 0 && !st.Prev.Time.Equal(e.Time):
+				t.Errorf("at the %v itself, Prev = %v, want that extreme", e.Kind, st.Prev.Time)
+			}
+		}
+	}
+}

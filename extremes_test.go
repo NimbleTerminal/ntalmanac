@@ -304,3 +304,70 @@ func TestStateErrors(t *testing.T) {
 		t.Error("Extremes with unknown constituent: want an error")
 	}
 }
+
+// doubleLowStation is M2 plus an M4 whose effective amplitude is 0.2501 of
+// M2's, in phase. The curve is cos(θ) + 0.2501·cos(2θ) with θ the M2 angle;
+// its derivative is -sin(θ)·(1 + 1.0004·cos(θ)), so near θ = π a high water
+// is flanked by two lows only about 3.4 minutes either side (a double low
+// with three extremes inside one ten-minute sample step).
+func doubleLowStation() *Station {
+	f2 := yearConstants(2026).args["M2"].f
+	m2 := nodalTable["M2"].speed()
+	return &Station{
+		ID:     "synthetic",
+		Datums: map[string]float64{"MSL": 0, "MLLW": 0},
+		Constituents: []Constituent{
+			{Name: "M2", Amplitude: 1, Speed: m2},
+			{Name: "M4", Amplitude: 0.2501 / f2, Speed: 2 * m2},
+		},
+	}
+}
+
+func TestExtremesCloseTogether(t *testing.T) {
+	s := doubleLowStation()
+	from := time.Date(2026, 3, 1, 0, 0, 0, 0, time.UTC)
+	to := from.Add(3 * 24 * time.Hour)
+	got, err := s.Extremes(from, to, "MLLW")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Independent oracle: sign changes of the rate sampled every 5 seconds.
+	yt := yearConstants(2026)
+	var want []time.Time
+	prevT := from
+	_, prev, _ := s.harmonic(yt, prevT)
+	for tm := from.Add(5 * time.Second); tm.Before(to); tm = tm.Add(5 * time.Second) {
+		_, r, _ := s.harmonic(yt, tm)
+		if (prev > 0 && r <= 0) || (prev < 0 && r >= 0) {
+			want = append(want, tm)
+		}
+		prev = r
+	}
+	if len(got) != len(want) {
+		t.Fatalf("%d extremes, brute force finds %d", len(got), len(want))
+	}
+	minGap := 24 * time.Hour
+	for i := range got {
+		if d := got[i].Time.Sub(want[i]).Abs(); d > 5*time.Second {
+			t.Errorf("event %d at %s, brute force %s", i, got[i].Time.Format(time.RFC3339), want[i].Format(time.RFC3339))
+		}
+		if i > 0 {
+			minGap = min(minGap, got[i].Time.Sub(got[i-1].Time))
+			if got[i].Kind == got[i-1].Kind {
+				t.Errorf("events %d and %d are both %v", i-1, i, got[i].Kind)
+			}
+		}
+	}
+	if minGap > 8*time.Minute || minGap < 2*time.Minute {
+		t.Errorf("closest extremes %v apart; the fixture should give ~3.4 min", minGap)
+	}
+	t.Logf("%d extremes over 3 days, closest pair %v apart", len(got), minGap)
+
+	// And through State: it must straddle the close triple correctly.
+	mid := got[len(got)/2]
+	st, err := s.State(mid.Time.Add(time.Second), "MLLW")
+	if err != nil || !st.Prev.Time.Equal(mid.Time) {
+		t.Errorf("State just after %v: Prev %v, err %v", mid, st.Prev, err)
+	}
+}

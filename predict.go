@@ -58,7 +58,7 @@ type State struct {
 	Time         time.Time // UTC
 	Height       float64   // meters above the requested datum
 	RateMPerHour float64   // dHeight/dt in meters per hour
-	Rising       bool      // RateMPerHour > 0
+	Rising       bool      // RateMPerHour > 0 (exactly at an extreme, the rate is ~0 and Rising follows its tiny sign)
 	Prev, Next   Event     // the last extreme at or before Time, the first after
 }
 

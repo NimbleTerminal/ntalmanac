@@ -1,6 +1,6 @@
 # NOAA predictions for station 8469198 (Stamford Harbor, CT)
 
-Test oracles for `Height`. Public domain, NOAA CO-OPS. Retrieved 2026-11-13 from the
+Test oracles for `Height` and `Extremes`. Public domain, NOAA CO-OPS. Retrieved 2026-11-13 from the
 CO-OPS Data API, stored byte-for-byte as downloaded. Heights are meters above MLLW;
 `time_zone=gmt`, so every `t` is UTC.
 
