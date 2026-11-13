@@ -101,9 +101,11 @@ Measured against NOAA CO-OPS predictions for Stamford Harbor (8469198), MLLW, pi
 | High/low events, 2026 (1411) and 2031 (1410) | NOAA hilo | count and kind match exactly; time error max 39.5 s; height error max 2.1 mm |
 | Sun rise, set, twilight, 2026 reference days | USNO | max 32 s (USNO rounds to the minute) |
 | Moon rise and set | USNO | max 27 s |
-| Sun position | USNO | 0.007° |
-| Moon position | USNO | 0.005° |
+| Sun position, one instant (2026-06-12 19:27 UTC) | USNO | 0.007° |
+| Moon position, the same instant | USNO | 0.005° |
 | Moon illumination, every day of 2026 | USNO | max 0.005 |
+
+The sun and moon position figures come from that single reference instant; over other dates expect agreement to a few hundredths of a degree.
 
 The reference data has the NOAA station's own constituent set and datums, so these figures test the implementation against NOAA's, not NOAA's model against the real sea.
 
