@@ -6,6 +6,7 @@ import (
 	"math"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestStamfordConstituents(t *testing.T) {
@@ -170,5 +171,100 @@ func TestParseNOAAFields(t *testing.T) {
 	}
 	if s.Constituents[0].Name != "M2" || s.Constituents[36].Name != "MS4" {
 		t.Errorf("constituent order/names changed: %q ... %q", s.Constituents[0].Name, s.Constituents[36].Name)
+	}
+}
+
+// NOAA's datums payload mixes levels with ranges (GT, MN, DHQ, DLQ) and
+// intervals in hours (HWI, LWI). Only levels are datums.
+func TestDatumsAreLevelsOnly(t *testing.T) {
+	s := Stamford()
+	for _, name := range []string{"GT", "MN", "DHQ", "DLQ", "HWI", "LWI"} {
+		if _, ok := s.Datums[name]; ok {
+			t.Errorf("Datums has %q, which is not a level", name)
+		}
+		if _, err := s.DatumOffset(name); err == nil {
+			t.Errorf("DatumOffset(%q): want an error", name)
+		}
+		if h, err := s.Height(time.Date(2026, 6, 12, 0, 0, 0, 0, time.UTC), name); err == nil {
+			t.Errorf("Height(%q) = %v: want an error", name, h)
+		}
+	}
+	want := []string{"DTL", "HAT", "LAT", "MHHW", "MHW", "MLLW", "MLW", "MSL", "MTL", "NAVD88", "STND"}
+	if got := s.datumNames(); strings.Join(got, ",") != strings.Join(want, ",") {
+		t.Errorf("datums = %v, want %v", got, want)
+	}
+	// LAT and HAT are top-level keys of the payload.
+	if s.Datums[LAT] != 1.446 || s.Datums[HAT] != 4.949 {
+		t.Errorf("LAT, HAT = %v, %v; want 1.446, 4.949", s.Datums[LAT], s.Datums[HAT])
+	}
+	_, err := s.DatumOffset("LWI")
+	if err == nil {
+		t.Fatal("DatumOffset(LWI): want an error")
+	}
+	msg := err.Error()
+	if i := strings.Index(msg, "available:"); i < 0 || strings.Contains(msg[i:], "GT") || strings.Contains(msg[i:], "HWI") || !strings.Contains(msg[i:], "NAVD88") {
+		t.Errorf("error should list only levels: %q", msg)
+	}
+}
+
+func TestDatumOffsetMissing(t *testing.T) {
+	// A station without MSL cannot convert to any datum.
+	noMSL := &Station{ID: "x", Datums: map[string]float64{"MLLW": 2, "MHW": 4}}
+	_, err := noMSL.DatumOffset("MLLW")
+	if err == nil || !strings.Contains(err.Error(), `"MSL"`) || !strings.Contains(err.Error(), "MHW, MLLW") {
+		t.Errorf("no MSL: err = %v, want one naming \"MSL\" and listing MHW, MLLW", err)
+	}
+	// A station without NAVD88.
+	noNAVD := &Station{ID: "y", Datums: map[string]float64{"MSL": 3, "MLLW": 2}}
+	if off, err := noNAVD.DatumOffset("MLLW"); err != nil || off != -1 {
+		t.Errorf("MLLW: %v, %v; want -1, nil", off, err)
+	}
+	_, err = noNAVD.DatumOffset("NAVD88")
+	if err == nil || !strings.Contains(err.Error(), `"NAVD88"`) || !strings.Contains(err.Error(), "MLLW, MSL") {
+		t.Errorf("no NAVD88: err = %v, want one naming \"NAVD88\" and listing MLLW, MSL", err)
+	}
+	if _, err := noNAVD.Height(time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC), "NAVD88"); err == nil {
+		t.Error("Height(NAVD88) on a station without it: want an error")
+	}
+}
+
+func TestParseNOAABadValues(t *testing.T) {
+	const m2 = `{"name":"M2","amplitude":1.1,"phase_GMT":113.6,"speed":28.984104}`
+	const k1 = `{"name":"K1","amplitude":0.1,"phase_GMT":10,"speed":15.0410686}`
+	const goodDatums = `{"datums":[{"name":"MSL","value":3.175},{"name":"MLLW","value":2.004}]}`
+	harcon := func(cs ...string) []byte {
+		return []byte(`{"HarmonicConstituents":[` + strings.Join(cs, ",") + `]}`)
+	}
+	cases := []struct {
+		name           string
+		harcon, datums []byte
+		want           []string // substrings of the error
+	}{
+		{"null level", harcon(m2), []byte(`{"datums":[{"name":"MSL","value":3.175},{"name":"MLLW","value":null}]}`), []string{`"MLLW"`, "null"}},
+		{"missing level value", harcon(m2), []byte(`{"datums":[{"name":"MSL","value":3.175},{"name":"MHW"}]}`), []string{`"MHW"`}},
+		{"unknown constituents", harcon(m2, `{"name":"XX9","amplitude":0.1,"phase_GMT":0,"speed":30}`, `{"name":"m2","amplitude":0.1,"phase_GMT":0,"speed":28.98}`), []byte(goodDatums), []string{`"XX9"`, `"m2"`, "nodal table"}},
+		{"duplicate constituent", harcon(m2, k1, m2), []byte(goodDatums), []string{`"M2"`, "duplicate"}},
+		{"empty name", harcon(m2, `{"name":"","amplitude":0.1,"phase_GMT":0,"speed":30}`), []byte(goodDatums), []string{"no name"}},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			s, err := ParseNOAA(c.harcon, c.datums)
+			if err == nil {
+				t.Fatalf("expected error, got %+v", s)
+			}
+			for _, w := range c.want {
+				if !strings.Contains(err.Error(), w) {
+					t.Errorf("error %q does not mention %s", err, w)
+				}
+			}
+		})
+	}
+	// Null non-level entries (ranges, intervals) and a null top-level LAT/HAT are ignored.
+	s, err := ParseNOAA(harcon(m2, k1), []byte(`{"LAT":null,"HAT":4.9,"datums":[{"name":"MSL","value":3},{"name":"GT","value":null}]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := s.Datums[LAT]; ok || s.Datums[HAT] != 4.9 || len(s.Datums) != 2 {
+		t.Errorf("Datums = %v, want MSL and HAT only", s.Datums)
 	}
 }

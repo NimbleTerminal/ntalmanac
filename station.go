@@ -13,7 +13,25 @@ import (
 	"fmt"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
+)
+
+// NOAA datum (level) names, as the datums payload spells them. These are the
+// only names ParseNOAA keeps in Station.Datums; NOAA's ranges (GT, MN, DHQ,
+// DLQ) and intervals (HWI, LWI) are not levels and are dropped.
+const (
+	STND   = "STND"   // station datum, the zero of the other values
+	MHHW   = "MHHW"   // mean higher high water
+	MHW    = "MHW"    // mean high water
+	DTL    = "DTL"    // mean diurnal tide level
+	MTL    = "MTL"    // mean tide level
+	MSL    = "MSL"    // mean sea level
+	MLW    = "MLW"    // mean low water
+	MLLW   = "MLLW"   // mean lower low water, the default datum (also chosen by "")
+	NAVD88 = "NAVD88" // North American Vertical Datum of 1988
+	LAT    = "LAT"    // lowest astronomical tide (not a latitude)
+	HAT    = "HAT"    // highest astronomical tide
 )
 
 // Constituent is one harmonic constituent of a station, using NOAA's name.
@@ -50,11 +68,20 @@ type noaaHarcon struct {
 // The datums payload carries no station name or position. Its "LAT" key is
 // the lowest astronomical tide, not a latitude, so never match it to Lat.
 type noaaDatums struct {
-	Units  string `json:"units"`
+	Units  string   `json:"units"`
+	LAT    *float64 `json:"LAT"`
+	HAT    *float64 `json:"HAT"`
 	Datums []struct {
-		Name  string  `json:"name"`
-		Value float64 `json:"value"`
+		Name  string   `json:"name"`
+		Value *float64 `json:"value"` // nil for JSON null or a missing value
 	} `json:"datums"`
+}
+
+// listedLevels are the datums-list entries that are levels; the rest of the
+// list (ranges and intervals) is dropped.
+var listedLevels = map[string]bool{
+	STND: true, MHHW: true, MHW: true, DTL: true, MTL: true,
+	MSL: true, MLW: true, MLLW: true, NAVD88: true,
 }
 
 var stationIDRe = regexp.MustCompile(`/stations/([^/.]+)[/.]`)
@@ -66,9 +93,16 @@ var stationIDRe = regexp.MustCompile(`/stations/([^/.]+)[/.]`)
 // The ID is taken from the harcon "self" URL. Name, Lat and Lon are filled only
 // if the harcon payload carries them (the real ones currently do not;
 // Stamford() adds them from the station metadata).
-// Constituent names are kept exactly as NOAA spells them. The datums must
-// include MSL, since DatumOffset converts relative to it. A payload whose
-// "units" field is present must say "meters" (units=metric); feet are rejected.
+// Constituent names are kept exactly as NOAA spells them; a name that is
+// empty, repeated, or not one this package can predict is an error.
+//
+// Datums keeps only levels: STND, MHHW, MHW, DTL, MTL, MSL, MLW, MLLW and
+// NAVD88 from the datums list, plus the payload's top-level LAT and HAT when
+// they are present and not null. NOAA's ranges and intervals (GT, MN, DHQ,
+// DLQ, HWI, LWI) are dropped. A level whose value is null or missing is an
+// error rather than a silent 0. The datums must include MSL, since
+// DatumOffset converts relative to it. A payload whose "units" field is
+// present must say "meters" (units=metric); feet are rejected.
 func ParseNOAA(harcon, datums []byte) (*Station, error) {
 	var h noaaHarcon
 	if err := json.Unmarshal(harcon, &h); err != nil {
@@ -107,9 +141,18 @@ func ParseNOAA(harcon, datums []byte) (*Station, error) {
 		s.ID = m[1]
 	}
 
+	seen := make(map[string]bool, len(h.Harmonics))
+	var unknown []string
 	for i, c := range h.Harmonics {
 		if c.Name == "" {
 			return nil, fmt.Errorf("nttide: harcon constituent %d has no name", i)
+		}
+		if seen[c.Name] {
+			return nil, fmt.Errorf("nttide: harcon has duplicate constituent %q", c.Name)
+		}
+		seen[c.Name] = true
+		if _, ok := nodalTable[c.Name]; !ok {
+			unknown = append(unknown, strconv.Quote(c.Name))
 		}
 		if !(c.Speed > 0) {
 			return nil, fmt.Errorf("nttide: constituent %q has non-positive speed %v", c.Name, c.Speed)
@@ -118,8 +161,23 @@ func ParseNOAA(harcon, datums []byte) (*Station, error) {
 			Name: c.Name, Amplitude: c.Amplitude, Phase: c.PhaseGMT, Speed: c.Speed,
 		})
 	}
+	if len(unknown) > 0 {
+		return nil, fmt.Errorf("nttide: constituents not in the nodal table: %s", strings.Join(unknown, ", "))
+	}
 	for _, v := range d.Datums {
-		s.Datums[v.Name] = v.Value
+		if !listedLevels[v.Name] {
+			continue
+		}
+		if v.Value == nil {
+			return nil, fmt.Errorf("nttide: datum %q has a null or missing value", v.Name)
+		}
+		s.Datums[v.Name] = *v.Value
+	}
+	if d.LAT != nil {
+		s.Datums[LAT] = *d.LAT
+	}
+	if d.HAT != nil {
+		s.Datums[HAT] = *d.HAT
 	}
 	if _, ok := s.Datums["MSL"]; !ok {
 		return nil, errors.New(`nttide: datums payload has no "MSL" datum`)

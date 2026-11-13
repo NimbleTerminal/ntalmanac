@@ -124,13 +124,16 @@ func TestCLIDefaultDate(t *testing.T) {
 }
 
 func TestCLIBadDatum(t *testing.T) {
-	out, errOut, code := runCLI(t, "-date", "2026-06-12", "-datum", "NAVD")
-	if code != 1 || out != "" {
-		t.Fatalf("exit %d, stdout %q", code, out)
-	}
-	for _, want := range []string{`"NAVD"`, "MLLW", "MSL", "MHHW"} {
-		if !strings.Contains(errOut, want) {
-			t.Errorf("stderr missing %s: %q", want, errOut)
+	// LWI is an interval in hours from NOAA's datums payload, not a level.
+	for _, datum := range []string{"NAVD", "LWI"} {
+		out, errOut, code := runCLI(t, "-date", "2026-06-12", "-datum", datum)
+		if code != 1 || out != "" {
+			t.Fatalf("-datum %s: exit %d, stdout %q", datum, code, out)
+		}
+		for _, want := range []string{`"` + datum + `"`, "MLLW", "MSL", "MHHW"} {
+			if !strings.Contains(errOut, want) {
+				t.Errorf("-datum %s: stderr missing %s: %q", datum, want, errOut)
+			}
 		}
 	}
 }
