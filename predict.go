@@ -9,7 +9,7 @@ import (
 )
 
 // Height returns the predicted water level at t, in meters above datum (a
-// NOAA datum name such as "MLLW", "MHW" or "NAVD88").
+// NOAA datum level such as MLLW, MHW or NAVD88; "" means MLLW).
 //
 // It sums the station's harmonic constituents about MSL,
 //
@@ -62,7 +62,7 @@ type State struct {
 	Prev, Next   Event     // the last extreme at or before Time, the first after
 }
 
-// State returns the tide at t, in meters above datum.
+// State returns the tide at t, in meters above datum ("" means MLLW).
 func (s *Station) State(t time.Time, datum string) (State, error) {
 	off, err := s.DatumOffset(datum)
 	if err != nil {

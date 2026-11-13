@@ -272,3 +272,29 @@ func TestStateAtExtremeTimes(t *testing.T) {
 		}
 	}
 }
+
+// The empty datum name means MLLW, the default datum.
+func TestEmptyDatumIsMLLW(t *testing.T) {
+	s := Stamford()
+	tm := time.Date(2026, 6, 12, 19, 27, 0, 0, time.UTC)
+	offE, errE := s.DatumOffset("")
+	offM, errM := s.DatumOffset(MLLW)
+	if errE != nil || errM != nil || offE != offM {
+		t.Errorf("DatumOffset: %q gives %v, %v; MLLW gives %v, %v", "", offE, errE, offM, errM)
+	}
+	hE, errE := s.Height(tm, "")
+	hM, _ := s.Height(tm, MLLW)
+	if errE != nil || hE != hM {
+		t.Errorf("Height: %q gives %v, %v; MLLW gives %v", "", hE, errE, hM)
+	}
+	sE, errE := s.State(tm, "")
+	sM, _ := s.State(tm, MLLW)
+	if errE != nil || sE != sM {
+		t.Errorf("State: %q gives %+v, %v; MLLW gives %+v", "", sE, errE, sM)
+	}
+	eE, errE := s.Extremes(tm, tm.Add(24*time.Hour), "")
+	eM, _ := s.Extremes(tm, tm.Add(24*time.Hour), MLLW)
+	if errE != nil || len(eE) != len(eM) || len(eE) == 0 || eE[0] != eM[0] {
+		t.Errorf("Extremes: %q gives %v, %v; MLLW gives %v", "", eE, errE, eM)
+	}
+}

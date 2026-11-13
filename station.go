@@ -187,9 +187,12 @@ func ParseNOAA(harcon, datums []byte) (*Station, error) {
 
 // DatumOffset returns the height of datum above MSL in meters, for converting
 // a prediction (which is computed about MSL) to that datum: height in datum =
-// height about MSL - DatumOffset(datum). The error for an unknown datum names
-// it and lists the available ones, sorted.
+// height about MSL - DatumOffset(datum). The empty name means MLLW. The error
+// for an unknown datum names it and lists the available ones, sorted.
 func (s *Station) DatumOffset(datum string) (float64, error) {
+	if datum == "" {
+		datum = MLLW
+	}
 	v, ok := s.Datums[datum]
 	msl, hasMSL := s.Datums["MSL"]
 	if !ok || !hasMSL {

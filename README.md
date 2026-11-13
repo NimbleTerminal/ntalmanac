@@ -51,7 +51,7 @@ func main() {
 }
 ```
 
-All times the library returns are UTC `time.Time`. Heights are meters. An unknown datum is an error that names it and lists the station's datums, never a silent zero. On a day when the Moon does not rise or set, `MoonEvents` reports `HasRise` or `HasSet` as false rather than a made-up time.
+All times the library returns are UTC `time.Time`. Heights are meters. Datums are NOAA levels (`nttide.MLLW`, `nttide.MHW`, `nttide.NAVD88`, ...); an empty datum name means MLLW. An unknown datum is an error that names it and lists the station's datums, never a silent zero. On a day when the Moon does not rise or set, `MoonEvents` reports `HasRise` or `HasSet` as false rather than a made-up time.
 
 ### Other stations
 

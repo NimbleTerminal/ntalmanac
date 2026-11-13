@@ -47,7 +47,7 @@ const (
 )
 
 // Extremes returns the high and low waters in the half-open range [from, to),
-// in time order, with heights in meters above datum. A range shorter than a
+// in time order, with heights in meters above datum ("" means MLLW). A range shorter than a
 // tidal cycle may return none. It is an error for from to be after to.
 //
 // Extremes are zeros of the analytic derivative of the harmonic sum. The
