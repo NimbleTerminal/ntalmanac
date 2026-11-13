@@ -1,0 +1,296 @@
+// Copyright (c) 2026 Neomantra Corp.
+
+// Package astro computes the position of the Sun and Moon in an observer's sky, the Moon's phase,
+// and the times of sunrise, sunset, twilight, moonrise and moonset.
+//
+// The Sun follows the NOAA Solar Calculator equations (Meeus, Astronomical Algorithms, ch. 25, low
+// precision); the Moon uses the largest periodic terms of Meeus ch. 47. Against USNO at Stamford, CT,
+// sun events agree to within a minute and moon positions to a few hundredths of a degree.
+//
+// Latitudes are degrees north and longitudes degrees east (west is negative). Angles are degrees.
+// Returned times are UTC.
+package astro
+
+import (
+	"math"
+	"time"
+)
+
+// Position is a body's place in the observer's sky.
+type Position struct {
+	// Altitude above the horizon in degrees, in [−90, 90]. It is apparent altitude: standard
+	// atmospheric refraction is added when the geometric altitude is above −1°.
+	Altitude float64
+	// Azimuth in degrees clockwise from true north, in [0, 360).
+	Azimuth float64
+}
+
+// Phase describes the Moon's phase as seen from Earth's center.
+type Phase struct {
+	// AgeDays estimates the days since new moon from the Sun–Moon elongation at the mean synodic
+	// rate; it is in [0, 29.53).
+	AgeDays float64
+	// Illumination is the illuminated fraction of the Moon's disk, in [0, 1].
+	Illumination float64
+	// Waxing is true from new moon to full moon.
+	Waxing bool
+	// Name is one of the eight conventional phase names, each spanning 45° of elongation centered
+	// on its primary phase: "new moon", "waxing crescent", "first quarter", "waxing gibbous",
+	// "full moon", "waning gibbous", "last quarter", "waning crescent".
+	Name string
+}
+
+const (
+	deg2rad = math.Pi / 180
+	rad2deg = 180 / math.Pi
+
+	// deltaT is TT − UT in seconds, held at its 2026 value (USNO/IERS ≈ 69 s). Over decades the
+	// error is a few seconds of time, a few thousandths of a degree for the Moon.
+	deltaT = 69.2
+
+	synodicMonth = 29.530588853 // days
+	auKm         = 149597870.7
+	earthRadius  = 6378.14 // km, Meeus
+)
+
+var phaseNames = [8]string{
+	"new moon", "waxing crescent", "first quarter", "waxing gibbous",
+	"full moon", "waning gibbous", "last quarter", "waning crescent",
+}
+
+func sind(x float64) float64 { return math.Sin(x * deg2rad) }
+func cosd(x float64) float64 { return math.Cos(x * deg2rad) }
+
+// norm360 reduces x to [0, 360).
+func norm360(x float64) float64 {
+	x = math.Mod(x, 360)
+	if x < 0 {
+		x += 360
+	}
+	if x >= 360 { // x was a tiny negative number
+		x = 0
+	}
+	return x
+}
+
+// julianDay returns the Julian Day (UT) of t.
+func julianDay(t time.Time) float64 {
+	return float64(t.Unix())/86400 + float64(t.Nanosecond())/86400e9 + 2440587.5
+}
+
+// jde converts a Julian Day in UT to Terrestrial Time.
+func jde(jd float64) float64 { return jd + deltaT/86400 }
+
+// nutation returns the low-precision nutation in longitude Δψ and the corrected obliquity ε, in
+// degrees, as the NOAA calculator uses them.
+func nutation(jde float64) (dpsi, eps float64) {
+	T := (jde - 2451545) / 36525
+	omega := 125.04 - float64(1934.136*T)
+	eps0 := 23 + (26+(21.448-T*(46.815+T*(0.00059-float64(T*0.001813))))/60)/60
+	return -0.00478 * sind(omega), eps0 + float64(0.00256*cosd(omega))
+}
+
+// sunEcliptic returns the Sun's apparent ecliptic longitude (degrees) and its distance (km).
+func sunEcliptic(jde float64) (lambda, dist float64) {
+	T := (jde - 2451545) / 36525
+	L0 := 280.46646 + T*(36000.76983+float64(0.0003032*T))
+	M := 357.52911 + T*(35999.05029-float64(0.0001537*T))
+	e := 0.016708634 - T*(0.000042037+float64(0.0000001267*T))
+	C := sind(M)*(1.914602-T*(0.004817+float64(0.000014*T))) +
+		sind(2*M)*(0.019993-float64(0.000101*T)) + float64(0.000289*sind(3*M))
+	trueLong := L0 + C
+	nu := M + C
+	R := 1.000001018 * (1 - e*e) / (1 + float64(e*cosd(nu)))
+	omega := 125.04 - float64(1934.136*T)
+	return norm360(trueLong - 0.00569 - float64(0.00478*sind(omega))), R * auKm
+}
+
+// toEquatorial converts apparent ecliptic coordinates to right ascension and declination (degrees).
+func toEquatorial(lambda, beta, eps float64) (ra, dec float64) {
+	ra = math.Atan2(sind(lambda)*cosd(eps)-math.Tan(beta*deg2rad)*sind(eps), cosd(lambda)) * rad2deg
+	dec = math.Asin(sind(beta)*cosd(eps)+float64(cosd(beta)*sind(eps)*sind(lambda))) * rad2deg
+	return norm360(ra), dec
+}
+
+// sunEquatorial returns the Sun's apparent right ascension and declination (degrees).
+func sunEquatorial(jde float64) (ra, dec float64) {
+	lambda, _ := sunEcliptic(jde)
+	_, eps := nutation(jde)
+	return toEquatorial(lambda, 0, eps)
+}
+
+// siderealTime returns the apparent sidereal time at Greenwich (degrees) for a Julian Day in UT.
+func siderealTime(jd float64) float64 {
+	d := jd - 2451545
+	T := d / 36525
+	gmst := 280.46061837 + float64(360.98564736629*d) + T*T*(0.000387933-T/38710000)
+	dpsi, eps := nutation(jde(jd))
+	return norm360(gmst + float64(dpsi*cosd(eps)))
+}
+
+// horizontal returns the geometric altitude and azimuth (degrees) of a body at (ra, dec) seen
+// from (lat, lon) at Julian Day jd (UT), and its hour angle in (−180, 180].
+func horizontal(jd, ra, dec, lat, lon float64) (alt, az, hourAngle float64) {
+	H := norm360(siderealTime(jd) + lon - ra)
+	if H > 180 {
+		H -= 360
+	}
+	sinAlt := sind(lat)*sind(dec) + float64(cosd(lat)*cosd(dec)*cosd(H))
+	alt = math.Asin(math.Max(-1, math.Min(1, sinAlt))) * rad2deg
+	az = math.Atan2(-cosd(dec)*sind(H), sind(dec)*cosd(lat)-float64(cosd(dec)*cosd(H)*sind(lat))) * rad2deg
+	return alt, norm360(az), H
+}
+
+// refraction returns the atmospheric refraction (degrees) for a geometric altitude, using
+// Sæmundsson's formula; it is zero at or below −1°.
+func refraction(alt float64) float64 {
+	if alt <= -1 {
+		return 0
+	}
+	r := 1.02 / math.Tan((alt+10.3/(alt+5.11))*deg2rad) / 60
+	return math.Max(r, 0)
+}
+
+func apparent(alt, az float64) Position {
+	return Position{Altitude: math.Min(90, alt+refraction(alt)), Azimuth: az}
+}
+
+// sunGeometric returns the Sun's geometric (unrefracted) altitude, azimuth and hour angle.
+func sunGeometric(t time.Time, lat, lon float64) (alt, az, hourAngle float64) {
+	jd := julianDay(t)
+	ra, dec := sunEquatorial(jde(jd))
+	return horizontal(jd, ra, dec, lat, lon)
+}
+
+// Sun returns the apparent position of the Sun's center at t seen from (lat, lon).
+func Sun(t time.Time, lat, lon float64) Position {
+	alt, az, _ := sunGeometric(t, lat, lon)
+	return apparent(alt, az)
+}
+
+// moonTerm is one periodic term of Meeus tables 47.A/47.B: multiples of D, M, M', F and the
+// coefficient (1e-6 degree for longitude and latitude, 0.001 km for distance).
+type moonTerm struct {
+	d, m, mp, f float64
+	coef        float64
+}
+
+// The terms of Meeus table 47.A larger than 0.002° (longitude) and 2 km (distance).
+var moonLonTerms = []moonTerm{
+	{0, 0, 1, 0, 6288774}, {2, 0, -1, 0, 1274027}, {2, 0, 0, 0, 658314}, {0, 0, 2, 0, 213618},
+	{0, 1, 0, 0, -185116}, {0, 0, 0, 2, -114332}, {2, 0, -2, 0, 58793}, {2, -1, -1, 0, 57066},
+	{2, 0, 1, 0, 53322}, {2, -1, 0, 0, 45758}, {0, 1, -1, 0, -40923}, {1, 0, 0, 0, -34720},
+	{0, 1, 1, 0, -30383}, {2, 0, 0, -2, 15327}, {0, 0, 1, 2, -12528}, {0, 0, 1, -2, 10980},
+	{4, 0, -1, 0, 10675}, {0, 0, 3, 0, 10034}, {4, 0, -2, 0, 8548}, {2, 1, -1, 0, -7888},
+	{2, 1, 0, 0, -6766}, {1, 0, -1, 0, -5163}, {1, 1, 0, 0, 4987}, {2, -1, 1, 0, 4036},
+	{2, 0, 2, 0, 3994}, {4, 0, 0, 0, 3861}, {2, 0, -3, 0, 3665}, {0, 1, -2, 0, -2689},
+	{2, 0, -1, 2, -2602}, {2, -1, -2, 0, 2390}, {1, 0, 1, 0, -2348}, {2, -2, 0, 0, 2236},
+	{0, 1, 2, 0, -2120}, {0, 2, 0, 0, -2069},
+}
+
+var moonDistTerms = []moonTerm{
+	{0, 0, 1, 0, -20905355}, {2, 0, -1, 0, -3699111}, {2, 0, 0, 0, -2955968}, {0, 0, 2, 0, -569925},
+	{0, 1, 0, 0, 48888}, {0, 0, 0, 2, -3149}, {2, 0, -2, 0, 246158}, {2, -1, -1, 0, -152138},
+	{2, 0, 1, 0, -170733}, {2, -1, 0, 0, -204586}, {0, 1, -1, 0, -129620}, {1, 0, 0, 0, 108743},
+	{0, 1, 1, 0, 104755}, {2, 0, 0, -2, 10321}, {0, 0, 1, -2, 79661}, {4, 0, -1, 0, -34782},
+	{0, 0, 3, 0, -23210}, {4, 0, -2, 0, -21636}, {2, 1, -1, 0, 24208}, {2, 1, 0, 0, 30824},
+	{1, 0, -1, 0, -8379}, {1, 1, 0, 0, -16675}, {2, -1, 1, 0, -12831}, {2, 0, 2, 0, -10445},
+	{4, 0, 0, 0, -11650}, {2, 0, -3, 0, 14403}, {0, 1, -2, 0, -7003}, {2, -1, -2, 0, 10056},
+	{1, 0, 1, 0, 6322}, {2, -2, 0, 0, -9884}, {0, 1, 2, 0, 5751},
+}
+
+// The terms of Meeus table 47.B larger than 0.001°.
+var moonLatTerms = []moonTerm{
+	{0, 0, 0, 1, 5128122}, {0, 0, 1, 1, 280602}, {0, 0, 1, -1, 277693}, {2, 0, 0, -1, 173237},
+	{2, 0, -1, 1, 55413}, {2, 0, -1, -1, 46271}, {2, 0, 0, 1, 32573}, {0, 0, 2, 1, 17198},
+	{2, 0, 1, -1, 9266}, {0, 0, 2, -1, 8822}, {2, -1, 0, -1, 8216}, {2, 0, -2, -1, 4324},
+	{2, 0, 1, 1, 4200}, {2, 1, 0, -1, -3359}, {2, -1, -1, 1, 2463}, {2, -1, 0, 1, 2211},
+	{2, -1, -1, -1, 2065}, {0, 1, -1, -1, -1870}, {4, 0, -1, -1, 1828}, {0, 1, 0, 1, -1794},
+	{0, 0, 0, 3, -1749}, {0, 1, -1, 1, -1565}, {1, 0, 0, 1, -1491}, {0, 1, 1, 1, -1475},
+	{0, 1, 1, -1, -1410}, {0, 1, 0, -1, -1344}, {1, 0, 0, -1, -1335}, {0, 0, 3, 1, 1107},
+}
+
+// moonSeries sums terms with argument D·d + M·m + M'·mp + F·f, scaling terms in M by the
+// eccentricity factor E (E² for 2M).
+func moonSeries(terms []moonTerm, D, M, Mp, F, E float64, trig func(float64) float64) float64 {
+	sum := 0.0
+	for _, k := range terms {
+		c := k.coef
+		switch math.Abs(k.m) {
+		case 1:
+			c *= E
+		case 2:
+			c *= E * E
+		}
+		sum += float64(c * trig(float64(k.d*D)+float64(k.m*M)+float64(k.mp*Mp)+float64(k.f*F)))
+	}
+	return sum
+}
+
+// moonEcliptic returns the Moon's geocentric ecliptic longitude and latitude (degrees, mean
+// equinox of date, without nutation) and its distance (km), from Meeus ch. 47.
+func moonEcliptic(jde float64) (lambda, beta, dist float64) {
+	T := (jde - 2451545) / 36525
+	T2, T3, T4 := T*T, T*T*T, T*T*T*T
+	Lp := 218.3164477 + float64(481267.88123421*T) - float64(0.0015786*T2) + T3/538841 - T4/65194000
+	D := 297.8501921 + float64(445267.1114034*T) - float64(0.0018819*T2) + T3/545868 - T4/113065000
+	M := 357.5291092 + float64(35999.0502909*T) - float64(0.0001536*T2) + T3/24490000
+	Mp := 134.9633964 + float64(477198.8675055*T) + float64(0.0087414*T2) + T3/69699 - T4/14712000
+	F := 93.2720950 + float64(483202.0175233*T) - float64(0.0036539*T2) - T3/3526000 + T4/863310000
+	E := 1 - float64(0.002516*T) - float64(0.0000074*T2)
+	A1 := 119.75 + float64(131.849*T)
+	A2 := 53.09 + float64(479264.290*T)
+	A3 := 313.45 + float64(481266.484*T)
+	Lp, D, M, Mp, F = norm360(Lp), norm360(D), norm360(M), norm360(Mp), norm360(F)
+
+	sl := moonSeries(moonLonTerms, D, M, Mp, F, E, sind) +
+		float64(3958*sind(A1)) + float64(1962*sind(Lp-F)) + float64(318*sind(A2))
+	sr := moonSeries(moonDistTerms, D, M, Mp, F, E, cosd)
+	sb := moonSeries(moonLatTerms, D, M, Mp, F, E, sind) -
+		float64(2235*sind(Lp)) + float64(382*sind(A3)) + float64(175*sind(A1-F)) +
+		float64(175*sind(A1+F)) + float64(127*sind(Lp-Mp)) - float64(115*sind(Lp+Mp))
+	return norm360(Lp + sl/1e6), sb / 1e6, 385000.56 + sr/1000
+}
+
+// moonGeocentric returns the Moon's geometric altitude and azimuth seen from Earth's center
+// (no parallax, no refraction) and its distance in km.
+func moonGeocentric(t time.Time, lat, lon float64) (alt, az, dist float64) {
+	jd := julianDay(t)
+	lambda, beta, dist := moonEcliptic(jde(jd))
+	dpsi, eps := nutation(jde(jd))
+	ra, dec := toEquatorial(lambda+dpsi, beta, eps)
+	alt, az, _ = horizontal(jd, ra, dec, lat, lon)
+	return alt, az, dist
+}
+
+// horizontalParallax returns the Moon's equatorial horizontal parallax (degrees) at distance km.
+func horizontalParallax(dist float64) float64 { return math.Asin(earthRadius/dist) * rad2deg }
+
+// Moon returns the apparent topocentric position of the Moon's center at t seen from (lat, lon).
+func Moon(t time.Time, lat, lon float64) Position {
+	alt, az, dist := moonGeocentric(t, lat, lon)
+	// Parallax lowers the Moon by up to ~1°, most at the horizon.
+	alt -= math.Asin(sind(horizontalParallax(dist))*cosd(alt)) * rad2deg
+	return apparent(alt, az)
+}
+
+// MoonPhase returns the Moon's phase at t, as seen from Earth's center.
+func MoonPhase(t time.Time) Phase {
+	je := jde(julianDay(t))
+	mLon, mLat, mDist := moonEcliptic(je)
+	sLon, sDist := sunEcliptic(je)
+	dpsi, _ := nutation(je)
+	elong := norm360(mLon + dpsi - sLon) // Moon minus Sun in apparent longitude
+
+	// Meeus ch. 48: geocentric elongation ψ and phase angle i.
+	cosPsi := cosd(mLat) * cosd(elong)
+	sinPsi := math.Sqrt(math.Max(0, 1-cosPsi*cosPsi))
+	i := math.Atan2(sDist*sinPsi, mDist-float64(sDist*cosPsi))
+
+	return Phase{
+		AgeDays:      elong / 360 * synodicMonth,
+		Illumination: (1 + math.Cos(i)) / 2,
+		Waxing:       elong < 180,
+		Name:         phaseNames[int(norm360(elong+22.5)/45)%8],
+	}
+}

@@ -1,0 +1,63 @@
+{
+  "apiversion": "4.0.1", 
+  "geometry": {
+    "coordinates": [
+      -73.5387, 
+      41.0534
+    ], 
+    "type": "Point"
+  }, 
+  "properties": {
+    "data": {
+      "closestphase": {
+        "day": 10, 
+        "month": 1, 
+        "phase": "Last Quarter", 
+        "time": "10:48  ST", 
+        "year": 2026
+      }, 
+      "curphase": "Third Quarter", 
+      "day": 10, 
+      "day_of_week": "Saturday", 
+      "fracillum": "50%", 
+      "isdst": false, 
+      "label": null, 
+      "month": 1, 
+      "moondata": [
+        {
+          "phen": "Upper Transit", 
+          "time": "05:35  ST"
+        }, 
+        {
+          "phen": "Set", 
+          "time": "11:04  ST"
+        }
+      ], 
+      "sundata": [
+        {
+          "phen": "Begin Civil Twilight", 
+          "time": "06:48  ST"
+        }, 
+        {
+          "phen": "Rise", 
+          "time": "07:19  ST"
+        }, 
+        {
+          "phen": "Upper Transit", 
+          "time": "12:02  ST"
+        }, 
+        {
+          "phen": "Set", 
+          "time": "16:45  ST"
+        }, 
+        {
+          "phen": "End Civil Twilight", 
+          "time": "17:16  ST"
+        }
+      ], 
+      "tz": -5.0, 
+      "year": 2026
+    }
+  }, 
+  "type": "Feature"
+}
