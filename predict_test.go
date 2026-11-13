@@ -1,0 +1,197 @@
+// Copyright (c) 2026 Neomantra Corp.
+
+package nttide
+
+import (
+	"encoding/json"
+	"math"
+	"os"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+)
+
+// noaaPrediction is one row of a pinned NOAA datagetter predictions file
+// (testdata/noaa, see SOURCE.md). With time_zone=gmt, T is UTC.
+type noaaPrediction struct {
+	T    time.Time
+	V    float64 // meters above MLLW
+	Type string  // "H" or "L" for hilo files, "" for 6-minute files
+}
+
+func loadNOAAPredictions(t *testing.T, name string) []noaaPrediction {
+	t.Helper()
+	b, err := os.ReadFile("testdata/noaa/" + name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var raw struct {
+		Predictions []struct {
+			T    string `json:"t"`
+			V    string `json:"v"`
+			Type string `json:"type"`
+		} `json:"predictions"`
+	}
+	if err := json.Unmarshal(b, &raw); err != nil {
+		t.Fatalf("%s: %v", name, err)
+	}
+	if len(raw.Predictions) == 0 {
+		t.Fatalf("%s: no predictions", name)
+	}
+	out := make([]noaaPrediction, len(raw.Predictions))
+	for i, p := range raw.Predictions {
+		tm, err := time.ParseInLocation("2006-01-02 15:04", p.T, time.UTC)
+		if err != nil {
+			t.Fatalf("%s row %d: %v", name, i, err)
+		}
+		v, err := strconv.ParseFloat(p.V, 64)
+		if err != nil {
+			t.Fatalf("%s row %d: %v", name, i, err)
+		}
+		out[i] = noaaPrediction{T: tm, V: v, Type: p.Type}
+	}
+	return out
+}
+
+// compareNOAA returns the RMS and maximum absolute error of Stamford().Height
+// in MLLW against the NOAA rows, and the time of the maximum error.
+func compareNOAA(t *testing.T, rows []noaaPrediction) (rms, maxErr float64, at time.Time) {
+	t.Helper()
+	s := Stamford()
+	var sum float64
+	for _, r := range rows {
+		h, err := s.Height(r.T, "MLLW")
+		if err != nil {
+			t.Fatal(err)
+		}
+		e := h - r.V
+		sum += e * e
+		if math.Abs(e) > maxErr {
+			maxErr, at = math.Abs(e), r.T
+		}
+	}
+	return math.Sqrt(sum / float64(len(rows))), maxErr, at
+}
+
+func TestHeightMatchesNOAA6Min(t *testing.T) {
+	for _, name := range []string{"6min-2026-01.json", "6min-2026-06.json"} {
+		rows := loadNOAAPredictions(t, name)
+		rms, maxErr, at := compareNOAA(t, rows)
+		t.Logf("%s: %d rows, RMS %.4f m, max %.4f m at %s", name, len(rows), rms, maxErr, at.Format(time.RFC3339))
+		if rms > 0.03 {
+			t.Errorf("%s: RMS %.4f m > 0.03 m", name, rms)
+		}
+		if maxErr > 0.06 {
+			t.Errorf("%s: max |err| %.4f m > 0.06 m at %s", name, maxErr, at.Format(time.RFC3339))
+		}
+	}
+}
+
+// testHiLoHeights checks Height at each NOAA high/low time against NOAA's
+// height there. Hilo times are rounded to the minute; near an extreme the
+// curve is flat, so that rounding costs well under a millimeter.
+func testHiLoHeights(t *testing.T, name string) {
+	rows := loadNOAAPredictions(t, name)
+	rms, maxErr, at := compareNOAA(t, rows)
+	t.Logf("%s: %d extremes, RMS %.4f m, max %.4f m at %s", name, len(rows), rms, maxErr, at.Format(time.RFC3339))
+	if maxErr > 0.03 {
+		t.Errorf("%s: max |err| %.4f m > 0.03 m at %s", name, maxErr, at.Format(time.RFC3339))
+	}
+}
+
+func TestHeightAtHiLo2026(t *testing.T) { testHiLoHeights(t, "hilo-2026.json") }
+
+// 2031 is mid-way through the 18.6-year nodal cycle from 2026, so it fails
+// if node factors f and u are wrong or applied with the wrong sign.
+func TestHeightFarYear2031(t *testing.T) { testHiLoHeights(t, "hilo-2031.json") }
+
+func TestHeightFiniteFarDates(t *testing.T) {
+	s := Stamford()
+	lo := -1.0
+	hi := s.Datums["MHHW"] - s.Datums["MLLW"] + 1
+	for _, day := range []time.Time{
+		time.Date(1950, 6, 1, 0, 0, 0, 0, time.UTC),
+		time.Date(2099, 6, 1, 0, 0, 0, 0, time.UTC),
+	} {
+		for m := 0; m < 24*60; m += 6 {
+			tm := day.Add(time.Duration(m) * time.Minute)
+			h, err := s.Height(tm, "MLLW")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if math.IsNaN(h) || math.IsInf(h, 0) || h < lo || h > hi {
+				t.Fatalf("Height(%s) = %v, want finite in [%v, %v]", tm.Format(time.RFC3339), h, lo, hi)
+			}
+		}
+	}
+}
+
+func TestHeightDatumConversion(t *testing.T) {
+	s := Stamford()
+	mhwAboveMLLW := s.Datums["MHW"] - s.Datums["MLLW"]
+	for _, tm := range []time.Time{
+		time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC),
+		time.Date(2026, 7, 4, 13, 37, 0, 0, time.UTC),
+		time.Date(2031, 12, 31, 23, 59, 0, 0, time.UTC),
+	} {
+		mllw, err := s.Height(tm, "MLLW")
+		if err != nil {
+			t.Fatal(err)
+		}
+		mhw, err := s.Height(tm, "MHW")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if d := mhw - (mllw - mhwAboveMLLW); math.Abs(d) > 1e-9 {
+			t.Errorf("%s: Height(MHW) = %v, want Height(MLLW) - (MHW-MLLW) = %v", tm, mhw, mllw-mhwAboveMLLW)
+		}
+	}
+}
+
+func TestHeightNonUTCInput(t *testing.T) {
+	s := Stamford()
+	ny, err := time.LoadLocation("America/New_York")
+	if err != nil {
+		t.Skip("no tz database:", err)
+	}
+	u := time.Date(2026, 3, 8, 7, 30, 0, 0, time.UTC)
+	a, _ := s.Height(u, "MLLW")
+	b, _ := s.Height(u.In(ny), "MLLW")
+	if a != b {
+		t.Errorf("Height depends on location: %v vs %v", a, b)
+	}
+}
+
+func TestHeightErrors(t *testing.T) {
+	tm := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	s := Stamford()
+	if _, err := s.Height(tm, "NAVD"); err == nil || !strings.Contains(err.Error(), `"NAVD"`) {
+		t.Errorf("unknown datum: err = %v, want one naming \"NAVD\"", err)
+	}
+	s.Constituents = append(s.Constituents, Constituent{Name: "XYZ9", Amplitude: 0.1, Speed: 12.3})
+	if _, err := s.Height(tm, "MLLW"); err == nil || !strings.Contains(err.Error(), `"XYZ9"`) {
+		t.Errorf("unknown constituent: err = %v, want one naming \"XYZ9\"", err)
+	}
+}
+
+// Every NOAA constituent at Stamford is in the nodal table, and the speed
+// implied by its Doodson numbers matches NOAA's published speed. This catches
+// a wrong row in the table even where the amplitude is too small to show in
+// the NOAA comparison. NOAA publishes speeds at float32 precision (M6 is
+// 86.95232, not 3×M2 = 86.9523127) printed to at most 7 decimals, so allow
+// two float32 ulps or 1e-7 °/h, whichever is larger.
+func TestNodalTableSpeeds(t *testing.T) {
+	for _, c := range Stamford().Constituents {
+		n, ok := nodalTable[c.Name]
+		if !ok {
+			t.Errorf("%s: not in nodal table", c.Name)
+			continue
+		}
+		f := float32(c.Speed)
+		tol := math.Max(2*float64(math.Nextafter32(f, math.MaxFloat32)-f), 1e-7)
+		if got := n.speed(); math.Abs(got-c.Speed) > tol {
+			t.Errorf("%s: Doodson speed %.7f, NOAA %.7f", c.Name, got, c.Speed)
+		}
+	}
+}

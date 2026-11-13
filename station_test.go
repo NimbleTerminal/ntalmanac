@@ -90,6 +90,11 @@ func TestParseNOAAErrors(t *testing.T) {
 	if _, err := ParseNOAA([]byte(goodHarcon), []byte(goodDatums)); err != nil {
 		t.Fatalf("good input failed: %v", err)
 	}
+	const metersHarcon = `{"units":"meters","HarmonicConstituents":[{"name":"M2","amplitude":1.1,"phase_GMT":113.6,"speed":28.984104}]}`
+	const metersDatums = `{"units":"meters","datums":[{"name":"MSL","value":3.175}]}`
+	if _, err := ParseNOAA([]byte(metersHarcon), []byte(metersDatums)); err != nil {
+		t.Fatalf(`"units":"meters" input failed: %v`, err)
+	}
 	cases := []struct {
 		name           string
 		harcon, datums string
@@ -104,6 +109,8 @@ func TestParseNOAAErrors(t *testing.T) {
 		{"no datums", goodHarcon, `{"datums":[]}`},
 		{"unnamed constituent", `{"HarmonicConstituents":[{"amplitude":1,"phase_GMT":0,"speed":28.9}]}`, goodDatums},
 		{"nonpositive speed", `{"HarmonicConstituents":[{"name":"M2","amplitude":1,"phase_GMT":0,"speed":0}]}`, goodDatums},
+		{"harcon in feet", `{"units":"feet","HarmonicConstituents":[{"name":"M2","amplitude":3.6,"phase_GMT":113.6,"speed":28.984104}]}`, goodDatums},
+		{"datums in feet", goodHarcon, `{"units":"feet","datums":[{"name":"MSL","value":10.4}]}`},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {

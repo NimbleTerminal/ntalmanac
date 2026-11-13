@@ -35,6 +35,7 @@ type Station struct {
 
 type noaaHarcon struct {
 	Self      string   `json:"self"`
+	Units     string   `json:"units"`
 	Name      string   `json:"name"`
 	Lat       *float64 `json:"lat"`
 	Lon       *float64 `json:"lng"`
@@ -49,6 +50,7 @@ type noaaHarcon struct {
 // The datums payload carries no station name or position. Its "LAT" key is
 // the lowest astronomical tide, not a latitude, so never match it to Lat.
 type noaaDatums struct {
+	Units  string `json:"units"`
 	Datums []struct {
 		Name  string  `json:"name"`
 		Value float64 `json:"value"`
@@ -65,11 +67,15 @@ var stationIDRe = regexp.MustCompile(`/stations/([^/.]+)[/.]`)
 // if the harcon payload carries them (the real ones currently do not;
 // Stamford() adds them from the station metadata).
 // Constituent names are kept exactly as NOAA spells them. The datums must
-// include MSL, since DatumOffset converts relative to it.
+// include MSL, since DatumOffset converts relative to it. A payload whose
+// "units" field is present must say "meters" (units=metric); feet are rejected.
 func ParseNOAA(harcon, datums []byte) (*Station, error) {
 	var h noaaHarcon
 	if err := json.Unmarshal(harcon, &h); err != nil {
 		return nil, fmt.Errorf("nttide: parse harcon: %w", err)
+	}
+	if h.Units != "" && h.Units != "meters" {
+		return nil, fmt.Errorf("nttide: harcon units %q, want \"meters\" (request units=metric)", h.Units)
 	}
 	if len(h.Harmonics) == 0 {
 		return nil, errors.New("nttide: harcon has no HarmonicConstituents")
@@ -77,6 +83,9 @@ func ParseNOAA(harcon, datums []byte) (*Station, error) {
 	var d noaaDatums
 	if err := json.Unmarshal(datums, &d); err != nil {
 		return nil, fmt.Errorf("nttide: parse datums: %w", err)
+	}
+	if d.Units != "" && d.Units != "meters" {
+		return nil, fmt.Errorf("nttide: datums units %q, want \"meters\" (request units=metric)", d.Units)
 	}
 	if len(d.Datums) == 0 {
 		return nil, errors.New("nttide: datums payload has no datums")
