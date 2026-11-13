@@ -49,7 +49,7 @@ func TestStamfordConstituents(t *testing.T) {
 func TestStamfordDatums(t *testing.T) {
 	s := Stamford()
 	d := s.Datums
-	// Matches newlock.city data/city.yaml: mhw_above_mllw_m 2.259, navd88_to_mllw_m 1.230.
+	// NOAA-published Stamford relations: MHW 2.259 m and NAVD88 1.230 m above MLLW.
 	if got := d["MHW"] - d["MLLW"]; math.Abs(got-2.259) > 0.01 {
 		t.Errorf("MHW-MLLW = %v, want 2.259±0.01", got)
 	}
