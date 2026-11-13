@@ -1,0 +1,9 @@
+# nttide .gitignore
+
+.task
+.DS_Store
+/bin/
+/dist/
+*.test
+*.wasm
+*.exe

@@ -1,0 +1,79 @@
+# nttide - Copyright (c) 2026 Neomantra Corp.
+
+version: '3'
+
+env:
+  GOWORK: 'off'
+  CGO_ENABLED: '0'
+
+tasks:
+  default:
+    desc: 'Run tests and build'
+    cmds:
+      - task: test
+      - task: build
+
+  list:
+    desc: 'List available tasks'
+    cmds:
+      - task --list-all
+
+  fmt:
+    desc: 'Format Go source'
+    cmds:
+      - gofmt -w .
+
+  fmt-check:
+    desc: 'Check Go formatting without changing files'
+    cmds:
+      - |
+        files="$(gofmt -l .)"
+        if [ -n "$files" ]; then printf '%s\n' "$files"; exit 1; fi
+
+  go-tidy-check:
+    aliases: [tidy-check]
+    desc: 'Check module metadata without changing files'
+    cmds:
+      - go mod tidy -diff
+
+  vet:
+    desc: 'Run go vet'
+    cmds:
+      - go vet -mod=readonly ./...
+
+  test:
+    desc: 'Run tests'
+    cmds:
+      - go test -mod=readonly ./...
+
+  test-race:
+    desc: 'Run tests with the race detector'
+    env:
+      CGO_ENABLED: '1'
+    cmds:
+      - go test -mod=readonly -race ./...
+
+  wasm:
+    desc: 'Build for js/wasm (zero-dependency, no-CGO gate)'
+    cmds:
+      - GOOS=js GOARCH=wasm go build -mod=readonly ./...
+
+  build:
+    desc: 'Build all packages'
+    cmds:
+      - go build -mod=readonly ./...
+
+  ci:
+    desc: 'Full portable CI gate'
+    cmds:
+      - task: fmt-check
+      - task: go-tidy-check
+      - task: vet
+      - task: test
+      - task: wasm
+      - task: build
+
+  clean:
+    desc: 'Remove generated artifacts'
+    cmds:
+      - rm -rf bin dist .task
