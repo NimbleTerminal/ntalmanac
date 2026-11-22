@@ -3,8 +3,8 @@
 `ntalmanac` (`nimbleterminal.dev/ntalmanac`) is an offline nautical and celestial almanac for Go:
 
 - `nimbleterminal.dev/ntalmanac/tide` predicts tides offline from a NOAA station's published harmonic constituents.
-- `nimbleterminal.dev/ntalmanac/astro` computes sun and moon position, phase, rise, set and twilight.
-- `nimbleterminal.dev/ntalmanac/cmd/ntalmanac` prints a daily tide and sun/moon almanac table.
+- `nimbleterminal.dev/ntalmanac/astro` computes Sun, Moon, naked-eye planet, and SKY2000 catalog star positions (`V <= 6.5`, 8,884 stars including the 58 USNO navigational stars), sidereal time, Moon phase, and rise/set/twilight events.
+- `nimbleterminal.dev/ntalmanac/cmd/ntalmanac` prints a daily tide and celestial almanac table (with optional `-at HH:MM` sight table).
 
 It uses the standard library only, needs no CGO, makes no network calls, never reads the wall clock in library code, and builds for `js/wasm`.
 
@@ -47,13 +47,16 @@ func main() {
 		fmt.Println(e.Time, e.Kind, e.Height)
 	}
 
-	// Sun and moon for the same place.
+	// Sun, moon, planets, and stars for the same place.
 	sun := astro.Sun(t, st.Lat, st.Lon) // Altitude, Azimuth (degrees, azimuth clockwise from north)
 	moon := astro.Moon(t, st.Lat, st.Lon)
 	phase := astro.MoonPhase(t) // Name, Illumination, Waxing, AgeDays
+	venus, _ := astro.Planet(astro.Venus, t, st.Lat, st.Lon)
+	polaris, _ := astro.StarByName("Polaris")
+	polarisPos := astro.StarPosition(polaris, t, st.Lat, st.Lon)
 	loc, _ := time.LoadLocation("America/New_York")
 	day := astro.SunEvents(t, loc, st.Lat, st.Lon) // Rise, Set, civil/nautical/astronomical twilight
-	fmt.Println(sun, moon, phase.Name, day.Rise, day.HasRise)
+	fmt.Println(sun, moon, phase.Name, venus.Position, polarisPos, day.Rise, day.HasRise)
 }
 ```
 
@@ -80,6 +83,7 @@ go install nimbleterminal.dev/ntalmanac/cmd/ntalmanac@latest
 
 ntalmanac                                  # today at Stamford Harbor
 ntalmanac -date 2026-06-12 -days 3
+ntalmanac -date 2026-06-12 -at 22:30       # add instantaneous celestial sight table
 ntalmanac -datum MSL
 ntalmanac -harcon harcon.json -datums datums.json -lat 41.04 -lon -73.54
 ```
@@ -109,6 +113,9 @@ Measured against NOAA CO-OPS predictions for Stamford Harbor (8469198), MLLW, pi
 | Moon rise and set | USNO | max 27 s |
 | Sun position, one instant (2026-06-12 19:27 UTC) | USNO | 0.007° |
 | Moon position, the same instant | USNO | 0.005° |
+| Aries GHA, the same instant | USNO celnav | 0.0002° |
+| 28 navigational stars (GHA/Dec), the same instant | USNO celnav | max 0.9″ (0.00025°) |
+| Venus, Mars, Jupiter positions, the same instant | USNO celnav | max 0.009° (0.5′) |
 | Moon illumination, every day of 2026 | USNO | max 0.005 |
 
 The sun and moon position figures come from that single reference instant; over other dates expect agreement to a few hundredths of a degree.
@@ -120,8 +127,10 @@ Limit: two extremes less than about a minute apart (a sub-millimeter ripple on a
 ## Sources and attribution
 
 - Tide constituents, datums and prediction oracles: NOAA CO-OPS (Center for Operational Oceanographic Products and Services), https://tidesandcurrents.noaa.gov. NOAA data is public domain. Sources and retrieval dates are in `tide/stations/*/SOURCE.md` and `tide/testdata/noaa/SOURCE.md`.
+- Star catalog: NASA Goddard Space Flight Center, *SKY2000 Master Catalog, Version 5* (Myers et al., CDS/VizieR `V/145`), U.S. Federal Government work (`17 U.S.C. § 105`, public domain). Navigational star numbers follow *The Nautical Almanac* (USNO). See `astro/stars/SOURCE.md`.
+- Planetary orbital elements: E. M. Standish & J. G. Williams, NASA Jet Propulsion Laboratory (1800–2050 AD Keplerian elements, public domain).
 - Astronomical reference values: U.S. Naval Observatory Astronomical Applications Department, https://aa.usno.navy.mil. A U.S. Government work. See `astro/testdata/SOURCE.md`.
-- Sun and moon series: Jean Meeus, *Astronomical Algorithms*.
+- Sun and moon series, precession and aberration: Jean Meeus, *Astronomical Algorithms*.
 
 ## License
 

@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"sort"
 	"time"
 	_ "time/tzdata"
 
@@ -34,6 +35,7 @@ func run(args []string, stdout, stderr io.Writer, now func() time.Time) int {
 	fs.SetOutput(stderr)
 	stationID := fs.String("station", embeddedStation, "NOAA station id (only "+embeddedStation+" Stamford Harbor is built in; use -harcon and -datums for others)")
 	date := fs.String("date", "", "first day, YYYY-MM-DD in America/New_York (default today)")
+	atClock := fs.String("at", "", "local clock time HH:MM on each printed day for a celestial sight table (Aries, planets, navigational stars)")
 	days := fs.Int("days", 1, "number of days to print")
 	datum := fs.String("datum", "MLLW", "NOAA datum for heights")
 	harconFile := fs.String("harcon", "", "NOAA harcon.json?units=metric for a custom station (requires -datums)")
@@ -116,13 +118,22 @@ func run(args []string, stdout, stderr io.Writer, now func() time.Time) int {
 		return 2
 	}
 
+	var sightHM time.Time
+	hasSight := *atClock != ""
+	if hasSight {
+		if sightHM, err = time.Parse("15:04", *atClock); err != nil {
+			fmt.Fprintf(stderr, "ntalmanac: bad -at %q, want HH:MM\n", *atClock)
+			return 2
+		}
+	}
+
 	y, m, d := first.Date()
 	for i := 0; i < *days; i++ {
 		day := time.Date(y, m, d+i, 0, 0, 0, 0, loc)
 		if i > 0 {
 			fmt.Fprintln(stdout)
 		}
-		if err := printDay(stdout, st, day, *datum); err != nil {
+		if err := printDay(stdout, st, day, *datum, hasSight, sightHM); err != nil {
 			fmt.Fprintf(stderr, "%v\n", err)
 			return 1
 		}
@@ -131,7 +142,7 @@ func run(args []string, stdout, stderr io.Writer, now func() time.Time) int {
 }
 
 // printDay writes the block for the local calendar day starting at midnight day.
-func printDay(w io.Writer, st *tide.Station, day time.Time, datum string) error {
+func printDay(w io.Writer, st *tide.Station, day time.Time, datum string, hasSight bool, sightHM time.Time) error {
 	loc := day.Location()
 	next := time.Date(day.Year(), day.Month(), day.Day()+1, 0, 0, 0, 0, loc)
 	events, err := st.Extremes(day, next, datum)
@@ -164,6 +175,60 @@ func printDay(w io.Writer, st *tide.Station, day time.Time, datum string) error 
 	ph := astro.MoonPhase(noon)
 	fmt.Fprintf(w, "  moon: %s %.0f%%  rise %s  set %s\n", ph.Name, ph.Illumination*100,
 		clock(moon.Rise, moon.HasRise, loc), clock(moon.Set, moon.HasSet, loc))
+
+	if hasSight {
+		at := time.Date(day.Year(), day.Month(), day.Day(), sightHM.Hour(), sightHM.Minute(), 0, 0, loc)
+		if err := printSight(w, st, at, datum); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func printSight(w io.Writer, st *tide.Station, at time.Time, datum string) error {
+	ts, err := st.State(at, datum)
+	if err != nil {
+		return err
+	}
+	trend := "falling"
+	if ts.Rising {
+		trend = "rising"
+	}
+	sunPos := astro.Sun(at, st.Lat, st.Lon)
+	moonPos := astro.Moon(at, st.Lat, st.Lon)
+	gast := astro.SiderealTime(at)
+	lst := astro.LocalSiderealTime(at, st.Lon)
+	fmt.Fprintf(w, "  sight %s · tide %+.2f m (%s) · Aries GHA %.2f° · LST %.2f°\n",
+		at.Format("15:04 MST"), ts.Height, trend, gast, lst)
+	fmt.Fprintf(w, "    Sun   alt %+5.1f°  az %5.1f°    Moon  alt %+5.1f°  az %5.1f°\n",
+		sunPos.Altitude, sunPos.Azimuth, moonPos.Altitude, moonPos.Azimuth)
+
+	for _, p := range astro.Planets(at, st.Lat, st.Lon) {
+		if p.Altitude <= 0 {
+			continue
+		}
+		fmt.Fprintf(w, "    %-7s alt %+5.1f°  az %5.1f°  V %+4.1f\n", p.Name, p.Altitude, p.Azimuth, p.Vmag)
+	}
+
+	type visStar struct {
+		star astro.Star
+		pos  astro.Position
+	}
+	frame := astro.NewStarFrame(at, st.Lat, st.Lon)
+	var up []visStar
+	for _, s := range astro.NavigationalStars() {
+		pos := frame.Position(s)
+		if pos.Altitude > 5 {
+			up = append(up, visStar{s, pos})
+		}
+	}
+	sort.Slice(up, func(i, j int) bool { return up[i].star.Vmag < up[j].star.Vmag })
+	if len(up) > 8 {
+		up = up[:8]
+	}
+	for _, v := range up {
+		fmt.Fprintf(w, "    ★ %-15s alt %+5.1f°  az %5.1f°  V %+4.2f\n", v.star.Name, v.pos.Altitude, v.pos.Azimuth, v.star.Vmag)
+	}
 	return nil
 }
 

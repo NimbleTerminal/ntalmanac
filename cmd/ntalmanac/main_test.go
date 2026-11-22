@@ -141,6 +141,7 @@ func TestCLIBadDatum(t *testing.T) {
 func TestCLIBadArgs(t *testing.T) {
 	for _, args := range [][]string{
 		{"-date", "June 12"},
+		{"-date", "2026-06-12", "-at", "25:00"},
 		{"-days", "0"},
 		{"-harcon", "x.json"},
 		{"-bogus"},
@@ -216,6 +217,18 @@ func TestCLIDSTGolden(t *testing.T) {
 		}
 		if out != string(want) {
 			t.Errorf("%s: output differs from golden\ngot:\n%s\nwant:\n%s", date, out, want)
+		}
+	}
+}
+
+func TestCLISightTable(t *testing.T) {
+	out, errOut, code := runCLI(t, "-date", "2026-06-12", "-at", "22:30")
+	if code != 0 || errOut != "" {
+		t.Fatalf("exit %d, stderr %q", code, errOut)
+	}
+	for _, want := range []string{"sight 22:30 EDT", "Aries GHA", "Vega", "Arcturus"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("sight output missing %q:\n%s", want, out)
 		}
 	}
 }

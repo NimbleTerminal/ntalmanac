@@ -5,6 +5,6 @@
 //
 // Subpackages:
 //   - [nimbleterminal.dev/ntalmanac/tide]: NOAA harmonic tide prediction, datums, and embedded Stamford Harbor (8469198).
-//   - [nimbleterminal.dev/ntalmanac/astro]: Sun and Moon position, phase, sunrise, sunset, moonrise, moonset, and twilight.
-//   - [nimbleterminal.dev/ntalmanac/cmd/ntalmanac]: command-line daily tide and sun/moon almanac table.
+//   - [nimbleterminal.dev/ntalmanac/astro]: Sun, Moon, naked-eye planets, sidereal time, NASA GSFC SKY2000 naked-eye star catalog, and twilight/rise/set events.
+//   - [nimbleterminal.dev/ntalmanac/cmd/ntalmanac]: command-line daily tide and celestial almanac table.
 package ntalmanac

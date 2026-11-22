@@ -1,11 +1,16 @@
 // Copyright (c) 2026 Neomantra Corp.
 
-// Package astro computes the position of the Sun and Moon in an observer's sky, the Moon's phase,
-// and the times of sunrise, sunset, twilight, moonrise and moonset.
+// Package astro computes the position of the Sun, Moon, naked-eye planets, and SKY2000 catalog
+// stars in an observer's sky, sidereal time, the Moon's phase, and the times of sunrise, sunset,
+// twilight, moonrise and moonset.
 //
 // The Sun follows the NOAA Solar Calculator equations (Meeus, Astronomical Algorithms, ch. 25, low
-// precision); the Moon uses the largest periodic terms of Meeus ch. 47. Against USNO at Stamford, CT,
-// sun events agree to within a minute and moon positions to a few hundredths of a degree.
+// precision); the Moon uses the largest periodic terms of Meeus ch. 47; planets follow NASA JPL
+// Standish Keplerian elements (1800–2050); stars come from NASA GSFC's SKY2000 Master Catalog v5
+// (V <= 6.5) reduced with proper motion, annual aberration, IAU 1976 precession, and nutation.
+// Against USNO at Stamford, CT, sun events agree to within a minute, moon positions to a few
+// hundredths of a degree, planet positions to under 0.02°, and navigational star positions to
+// under 0.003°.
 //
 // Latitudes are degrees north and longitudes degrees east (west is negative). Angles are degrees.
 // Returned times are UTC.
@@ -96,12 +101,18 @@ func julianDay(t time.Time) float64 {
 // jde converts a Julian Day in UT to Terrestrial Time.
 func jde(jd float64) float64 { return jd + deltaT/86400 }
 
+// meanObliquity returns the mean obliquity of the ecliptic ε₀ in degrees at Terrestrial Time jde.
+func meanObliquity(jde float64) float64 {
+	T := (jde - 2451545) / 36525
+	return 23 + (26+(21.448-T*(46.815+T*(0.00059-float64(T*0.001813))))/60)/60
+}
+
 // nutation returns the low-precision nutation in longitude Δψ and the corrected obliquity ε, in
 // degrees, as the NOAA calculator uses them.
 func nutation(jde float64) (dpsi, eps float64) {
 	T := (jde - 2451545) / 36525
 	omega := 125.04 - float64(1934.136*T)
-	eps0 := 23 + (26+(21.448-T*(46.815+T*(0.00059-float64(T*0.001813))))/60)/60
+	eps0 := meanObliquity(jde)
 	return -0.00478 * sind(omega), eps0 + float64(0.00256*cosd(omega))
 }
 
@@ -141,6 +152,91 @@ func siderealTime(jd float64) float64 {
 	gmst := 280.46061837 + float64(360.98564736629*d) + T*T*(0.000387933-T/38710000)
 	dpsi, eps := nutation(jde(jd))
 	return norm360(gmst + float64(dpsi*cosd(eps)))
+}
+
+// SiderealTime returns the Greenwich Apparent Sidereal Time (the Greenwich Hour Angle of Aries)
+// at t, in degrees in [0, 360).
+func SiderealTime(t time.Time) float64 {
+	return siderealTime(julianDay(t))
+}
+
+// LocalSiderealTime returns the Local Apparent Sidereal Time at longitude lon (degrees east)
+// at t, in degrees in [0, 360).
+func LocalSiderealTime(t time.Time, lon float64) float64 {
+	return norm360(siderealTime(julianDay(t)) + lon)
+}
+
+// annualAberrationJ2000 returns the first-order annual stellar aberration vector (radians) in J2000
+// equatorial coordinates at Terrestrial Time jde, using the constant of aberration κ = 20.49552″.
+func annualAberrationJ2000(jde float64) [3]float64 {
+	T := (jde - 2451545) / 36525
+	L0 := 280.46646 + T*(36000.76983+float64(0.0003032*T))
+	M := 357.52911 + T*(35999.05029-float64(0.0001537*T))
+	C := sind(M)*(1.914602-T*0.004817) + float64(0.019993*sind(2*M))
+	sunLon := norm360(L0 + C)
+	eps0 := meanObliquity(jde)
+	const kappa = 20.49552 / 3600 * deg2rad
+	vx := kappa * sind(sunLon)
+	vyEcl := -kappa * cosd(sunLon)
+	return [3]float64{vx, vyEcl * cosd(eps0), vyEcl * sind(eps0)}
+}
+
+// j2000ToTrueMatrix returns the 3×3 row-major rotation matrix mapping J2000.0 mean equatorial unit
+// vectors to apparent true equator and equinox of date at Terrestrial Time jde (IAU 1976 Lieske
+// precession, Meeus eq. 21.3, followed by nutation Δψ, ε).
+func j2000ToTrueMatrix(jde float64) [9]float64 {
+	T := (jde - 2451545) / 36525
+	T2, T3 := T*T, T*T*T
+	zeta := (2306.2181*T + 0.30188*T2 + 0.017998*T3) / 3600
+	zAng := (2306.2181*T + 1.09468*T2 + 0.018203*T3) / 3600
+	theta := (2004.3109*T - 0.42665*T2 - 0.041833*T3) / 3600
+
+	cz, sz := cosd(zeta), sind(zeta)
+	ct, st := cosd(theta), sind(theta)
+	czz, szz := cosd(zAng), sind(zAng)
+
+	eps0 := meanObliquity(jde)
+	dpsi, eps := nutation(jde)
+	ce0, se0 := cosd(eps0), sind(eps0)
+	cp, sp := cosd(dpsi), sind(dpsi)
+	ce, se := cosd(eps), sind(eps)
+
+	apply := func(x, y, z float64) (float64, float64, float64) {
+		x1, y1, z1 := float64(x*cz)-float64(y*sz), float64(x*sz)+float64(y*cz), z
+		x2, y2, z2 := float64(x1*ct)-float64(z1*st), y1, float64(x1*st)+float64(z1*ct)
+		x3, y3, z3 := float64(x2*czz)-float64(y2*szz), float64(x2*szz)+float64(y2*czz), z2
+		xe, ye, ze := x3, float64(y3*ce0)+float64(z3*se0), float64(-y3*se0)+float64(z3*ce0)
+		xn, yn, zn := float64(xe*cp)-float64(ye*sp), float64(xe*sp)+float64(ye*cp), ze
+		return xn, float64(yn*ce) - float64(zn*se), float64(yn*se) + float64(zn*ce)
+	}
+	c0x, c0y, c0z := apply(1, 0, 0)
+	c1x, c1y, c1z := apply(0, 1, 0)
+	c2x, c2y, c2z := apply(0, 0, 1)
+	return [9]float64{
+		c0x, c1x, c2x,
+		c0y, c1y, c2y,
+		c0z, c1z, c2z,
+	}
+}
+
+// mulMatVec multiplies row-major 3×3 matrix m by (x, y, z).
+func mulMatVec(m [9]float64, x, y, z float64) (float64, float64, float64) {
+	return float64(m[0]*x) + float64(m[1]*y) + float64(m[2]*z),
+		float64(m[3]*x) + float64(m[4]*y) + float64(m[5]*z),
+		float64(m[6]*x) + float64(m[7]*y) + float64(m[8]*z)
+}
+
+// trueEquatorialToENU rotates a true-of-date equatorial unit vector (xt, yt, zt) to local
+// geometric horizon coordinates (east, north, up) at local apparent sidereal time lstDeg and
+// latitude latDeg.
+func trueEquatorialToENU(xt, yt, zt, lstDeg, latDeg float64) (east, north, up float64) {
+	cl, sl := cosd(lstDeg), sind(lstDeg)
+	clat, slat := cosd(latDeg), sind(latDeg)
+	mer := float64(xt*cl) + float64(yt*sl)
+	east = float64(-xt*sl) + float64(yt*cl)
+	north = float64(zt*clat) - float64(mer*slat)
+	up = float64(zt*slat) + float64(mer*clat)
+	return east, north, up
 }
 
 // horizontal returns the geometric altitude and azimuth (degrees) of a body at (ra, dec) seen
