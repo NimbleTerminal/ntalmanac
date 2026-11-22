@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Neomantra Corp.
 
-package nttide
+package tide
 
 import (
 	"fmt"
@@ -41,7 +41,7 @@ func (s *Station) harmonic(yt *yearTable, t time.Time) (h, rate float64, err err
 	for _, c := range s.Constituents {
 		ya, ok := yt.args[c.Name]
 		if !ok {
-			return 0, 0, fmt.Errorf("nttide: station %s constituent %q is not in the nodal table", s.ID, c.Name)
+			return 0, 0, fmt.Errorf("tide: station %s constituent %q is not in the nodal table", s.ID, c.Name)
 		}
 		arg := (float64(c.Speed*hours) + ya.vu - c.Phase) * d2r
 		sin, cos := math.Sincos(arg)
@@ -91,5 +91,5 @@ func (s *Station) State(t time.Time, datum string) (State, error) {
 			return st, nil
 		}
 	}
-	return State{}, fmt.Errorf("nttide: no tidal extremes found within 96 hours of %s", t.Format(time.RFC3339))
+	return State{}, fmt.Errorf("tide: no tidal extremes found within 96 hours of %s", t.Format(time.RFC3339))
 }

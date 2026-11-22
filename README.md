@@ -1,18 +1,24 @@
-# nttide — Offline NOAA Harmonic Tide Prediction for Go
+# ntalmanac — Offline Tide & Celestial Almanac for Go
 
-`nttide` (`nimbleterminal.dev/nttide`) predicts tides offline from a NOAA station's published harmonic constituents, and ships an `astro` subpackage for sun and moon position, phase, rise and set. It uses the standard library only, needs no CGO, makes no network calls, never reads the wall clock, and builds for `js/wasm`.
+`ntalmanac` (`nimbleterminal.dev/ntalmanac`) is an offline nautical and celestial almanac for Go:
 
-The Stamford Harbor, CT station (8469198) ships embedded. Any other NOAA harmonic station loads from its two public JSON payloads (see below).
+- `nimbleterminal.dev/ntalmanac/tide` predicts tides offline from a NOAA station's published harmonic constituents.
+- `nimbleterminal.dev/ntalmanac/astro` computes sun and moon position, phase, rise, set and twilight.
+- `nimbleterminal.dev/ntalmanac/cmd/ntalmanac` prints a daily tide and sun/moon almanac table.
 
-**Not for navigation.** These are predictions from a published harmonic model. They ignore weather, surge, river flow and local change, and they carry no guarantee. Use official NOAA tide tables and charts for any decision that matters.
+It uses the standard library only, needs no CGO, makes no network calls, never reads the wall clock in library code, and builds for `js/wasm`.
+
+The Stamford Harbor, CT station (8469198) ships embedded in `tide`. Any other NOAA harmonic station loads from its two public JSON payloads (see below).
+
+**Not for navigation.** These are predictions from published harmonic and low-precision astronomical models. They ignore weather, surge, river flow and local change, and they carry no guarantee. Use official NOAA tide tables, charts and USNO almanacs for any decision that matters.
 
 ```sh
-go get nimbleterminal.dev/nttide@latest
+go get nimbleterminal.dev/ntalmanac@latest
 ```
 
 ## Method
 
-Height is the sum of NOAA's harmonic constituents about mean sea level, converted to a datum (default MLLW). Equilibrium arguments and node factors (`f`, `u`) follow Schureman, as NOAA computes them, with per-year node factors. High and low waters are zeros of the analytic derivative of that sum, found by scanning and bisecting to a millisecond.
+Tide height is the sum of NOAA's harmonic constituents about mean sea level, converted to a datum (default MLLW). Equilibrium arguments and node factors (`f`, `u`) follow Schureman, as NOAA computes them, with per-year node factors. High and low waters are zeros of the analytic derivative of that sum, found by scanning and bisecting to a millisecond.
 
 ## Library
 
@@ -23,12 +29,12 @@ import (
 	"fmt"
 	"time"
 
-	"nimbleterminal.dev/nttide"
-	"nimbleterminal.dev/nttide/astro"
+	"nimbleterminal.dev/ntalmanac/astro"
+	"nimbleterminal.dev/ntalmanac/tide"
 )
 
 func main() {
-	st := nttide.Stamford()
+	st := tide.Stamford()
 	t := time.Date(2026, 6, 12, 19, 27, 0, 0, time.UTC)
 
 	h, _ := st.Height(t, "MLLW") // meters above MLLW
@@ -51,11 +57,11 @@ func main() {
 }
 ```
 
-All times the library returns are UTC `time.Time`. Heights are meters. Datums are NOAA levels (`nttide.MLLW`, `nttide.MHW`, `nttide.NAVD88`, ...); an empty datum name means MLLW. An unknown datum is an error that names it and lists the station's datums, never a silent zero. On a day when the Moon does not rise or set, `MoonEvents` reports `HasRise` or `HasSet` as false rather than a made-up time.
+All times the library returns are UTC `time.Time`. Heights are meters. Datums are NOAA levels (`tide.MLLW`, `tide.MHW`, `tide.NAVD88`, ...); an empty datum name means MLLW. An unknown datum is an error that names it and lists the station's datums, never a silent zero. On a day when the Moon does not rise or set, `MoonEvents` reports `HasRise` or `HasSet` as false rather than a made-up time.
 
 ### Other stations
 
-Download the station's `harcon.json` and `datums.json` from the NOAA CO-OPS metadata API with `units=metric`, and parse them with `ParseNOAA`:
+Download the station's `harcon.json` and `datums.json` from the NOAA CO-OPS metadata API with `units=metric`, and parse them with `tide.ParseNOAA`:
 
 ```
 https://api.tidesandcurrents.noaa.gov/mdapi/prod/webapi/stations/{id}/harcon.json?units=metric
@@ -63,19 +69,19 @@ https://api.tidesandcurrents.noaa.gov/mdapi/prod/webapi/stations/{id}/datums.jso
 ```
 
 ```go
-st, err := nttide.ParseNOAA(harconJSON, datumsJSON)
+st, err := tide.ParseNOAA(harconJSON, datumsJSON)
 st.Lat, st.Lon = 41.0386, -73.5409 // the payloads carry no position; set it if you want astro
 ```
 
 ## CLI
 
 ```sh
-go install nimbleterminal.dev/nttide/cmd/nttide@latest
+go install nimbleterminal.dev/ntalmanac/cmd/ntalmanac@latest
 
-nttide                                  # today at Stamford Harbor
-nttide -date 2026-06-12 -days 3
-nttide -datum MSL
-nttide -harcon harcon.json -datums datums.json -lat 41.04 -lon -73.54
+ntalmanac                                  # today at Stamford Harbor
+ntalmanac -date 2026-06-12 -days 3
+ntalmanac -datum MSL
+ntalmanac -harcon harcon.json -datums datums.json -lat 41.04 -lon -73.54
 ```
 
 ```
@@ -92,7 +98,7 @@ All times print in America/New_York, rounded to the minute (an event in the last
 
 ## Accuracy
 
-Measured against NOAA CO-OPS predictions for Stamford Harbor (8469198), MLLW, pinned in `testdata/noaa`, and against USNO for Stamford, pinned in `astro/testdata`. `go test -v ./...` prints these numbers.
+Measured against NOAA CO-OPS predictions for Stamford Harbor (8469198), MLLW, pinned in `tide/testdata/noaa`, and against USNO for Stamford, pinned in `astro/testdata`. `go test -v ./...` prints these numbers.
 
 | What | Reference | Result |
 |---|---|---|
@@ -113,10 +119,10 @@ Limit: two extremes less than about a minute apart (a sub-millimeter ripple on a
 
 ## Sources and attribution
 
-- Tide constituents, datums and prediction oracles: NOAA CO-OPS (Center for Operational Oceanographic Products and Services), https://tidesandcurrents.noaa.gov. NOAA data is public domain. Sources and retrieval dates are in `stations/*/SOURCE.md` and `testdata/noaa/SOURCE.md`.
+- Tide constituents, datums and prediction oracles: NOAA CO-OPS (Center for Operational Oceanographic Products and Services), https://tidesandcurrents.noaa.gov. NOAA data is public domain. Sources and retrieval dates are in `tide/stations/*/SOURCE.md` and `tide/testdata/noaa/SOURCE.md`.
 - Astronomical reference values: U.S. Naval Observatory Astronomical Applications Department, https://aa.usno.navy.mil. A U.S. Government work. See `astro/testdata/SOURCE.md`.
 - Sun and moon series: Jean Meeus, *Astronomical Algorithms*.
 
 ## License
 
-MIT. Copyright (c) 2026 Neomantra Corp.
+MIT — see [LICENSE](LICENSE).

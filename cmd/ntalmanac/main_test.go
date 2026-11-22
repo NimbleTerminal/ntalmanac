@@ -162,7 +162,7 @@ func TestCLIBadArgs(t *testing.T) {
 func TestCLICustomStation(t *testing.T) {
 	// The embedded Stamford payloads, loaded through the -harcon/-datums path.
 	out, errOut, code := runCLI(t, "-date", "2026-06-12",
-		"-harcon", "../../stations/8469198/harcon.json", "-datums", "../../stations/8469198/datums.json")
+		"-harcon", "../../tide/stations/8469198/harcon.json", "-datums", "../../tide/stations/8469198/datums.json")
 	if code != 0 || errOut != "" {
 		t.Fatalf("exit %d, stderr %q", code, errOut)
 	}
@@ -171,7 +171,7 @@ func TestCLICustomStation(t *testing.T) {
 		t.Errorf("unexpected output:\n%s", out)
 	}
 	out, _, _ = runCLI(t, "-date", "2026-06-12", "-lat", "41.0386", "-lon", "-73.5409",
-		"-harcon", "../../stations/8469198/harcon.json", "-datums", "../../stations/8469198/datums.json")
+		"-harcon", "../../tide/stations/8469198/harcon.json", "-datums", "../../tide/stations/8469198/datums.json")
 	if !strings.Contains(out, "sunrise 05:2") {
 		t.Errorf("-lat/-lon not used:\n%s", out)
 	}

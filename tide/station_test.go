@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Neomantra Corp.
 
-package nttide
+package tide
 
 import (
 	"math"

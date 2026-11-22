@@ -1,4 +1,4 @@
-module nimbleterminal.dev/nttide
+module nimbleterminal.dev/ntalmanac
 
 go 1.22
 

@@ -1,11 +1,11 @@
 // Copyright (c) 2026 Neomantra Corp.
 
-// Package nttide predicts tides offline from a NOAA station's published
+// Package tide predicts tides offline from a NOAA station's published
 // harmonic constituents. It depends only on the Go standard library.
 //
 // Heights are meters. Constituent phases are degrees (Greenwich epoch, NOAA
 // phase_GMT) and speeds are degrees per hour.
-package nttide
+package tide
 
 import (
 	"encoding/json"
@@ -109,23 +109,23 @@ var stationIDRe = regexp.MustCompile(`/stations/([^/.]+)[/.]`)
 func ParseNOAA(harcon, datums []byte) (*Station, error) {
 	var h noaaHarcon
 	if err := json.Unmarshal(harcon, &h); err != nil {
-		return nil, fmt.Errorf("nttide: parse harcon: %w", err)
+		return nil, fmt.Errorf("tide: parse harcon: %w", err)
 	}
 	if h.Units != "" && h.Units != "meters" {
-		return nil, fmt.Errorf("nttide: harcon units %q, want \"meters\" (request units=metric)", h.Units)
+		return nil, fmt.Errorf("tide: harcon units %q, want \"meters\" (request units=metric)", h.Units)
 	}
 	if len(h.Harmonics) == 0 {
-		return nil, errors.New("nttide: harcon has no HarmonicConstituents")
+		return nil, errors.New("tide: harcon has no HarmonicConstituents")
 	}
 	var d noaaDatums
 	if err := json.Unmarshal(datums, &d); err != nil {
-		return nil, fmt.Errorf("nttide: parse datums: %w", err)
+		return nil, fmt.Errorf("tide: parse datums: %w", err)
 	}
 	if d.Units != "" && d.Units != "meters" {
-		return nil, fmt.Errorf("nttide: datums units %q, want \"meters\" (request units=metric)", d.Units)
+		return nil, fmt.Errorf("tide: datums units %q, want \"meters\" (request units=metric)", d.Units)
 	}
 	if len(d.Datums) == 0 {
-		return nil, errors.New("nttide: datums payload has no datums")
+		return nil, errors.New("tide: datums payload has no datums")
 	}
 
 	s := &Station{
@@ -148,24 +148,24 @@ func ParseNOAA(harcon, datums []byte) (*Station, error) {
 	var unknown []string
 	for i, c := range h.Harmonics {
 		if c.Name == "" {
-			return nil, fmt.Errorf("nttide: harcon constituent %d has no name", i)
+			return nil, fmt.Errorf("tide: harcon constituent %d has no name", i)
 		}
 		if seen[c.Name] {
-			return nil, fmt.Errorf("nttide: harcon has duplicate constituent %q", c.Name)
+			return nil, fmt.Errorf("tide: harcon has duplicate constituent %q", c.Name)
 		}
 		seen[c.Name] = true
 		if _, ok := nodalTable[c.Name]; !ok {
 			unknown = append(unknown, strconv.Quote(c.Name))
 		}
 		if !(c.Speed > 0) {
-			return nil, fmt.Errorf("nttide: constituent %q has non-positive speed %v", c.Name, c.Speed)
+			return nil, fmt.Errorf("tide: constituent %q has non-positive speed %v", c.Name, c.Speed)
 		}
 		s.Constituents = append(s.Constituents, Constituent{
 			Name: c.Name, Amplitude: c.Amplitude, Phase: c.PhaseGMT, Speed: c.Speed,
 		})
 	}
 	if len(unknown) > 0 {
-		return nil, fmt.Errorf("nttide: constituents not in the nodal table: %s", strings.Join(unknown, ", "))
+		return nil, fmt.Errorf("tide: constituents not in the nodal table: %s", strings.Join(unknown, ", "))
 	}
 	for _, v := range d.Datums {
 		if !listedLevels[v.Name] {
@@ -173,7 +173,7 @@ func ParseNOAA(harcon, datums []byte) (*Station, error) {
 		}
 		if v.Value == nil {
 			if v.Name == MSL {
-				return nil, errors.New(`nttide: datum "MSL" has a null or missing value`)
+				return nil, errors.New(`tide: datum "MSL" has a null or missing value`)
 			}
 			continue // unavailable; DatumOffset names it if asked for
 		}
@@ -186,7 +186,7 @@ func ParseNOAA(harcon, datums []byte) (*Station, error) {
 		s.Datums[HAT] = *d.HAT
 	}
 	if _, ok := s.Datums["MSL"]; !ok {
-		return nil, errors.New(`nttide: datums payload has no "MSL" datum`)
+		return nil, errors.New(`tide: datums payload has no "MSL" datum`)
 	}
 	return s, nil
 }
@@ -206,7 +206,7 @@ func (s *Station) DatumOffset(datum string) (float64, error) {
 		if ok {
 			missing = "MSL"
 		}
-		return 0, fmt.Errorf("nttide: station %s has no datum %q (available: %s)",
+		return 0, fmt.Errorf("tide: station %s has no datum %q (available: %s)",
 			s.ID, missing, strings.Join(s.datumNames(), ", "))
 	}
 	return v - msl, nil

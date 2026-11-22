@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Neomantra Corp.
 
-// Command nttide prints a day table of high and low tides, sun times and moon phase for a NOAA
+// Command ntalmanac prints a day table of high and low tides, sun times and moon phase for a NOAA
 // station. Times are America/New_York. Not for navigation.
 package main
 
@@ -12,8 +12,8 @@ import (
 	"time"
 	_ "time/tzdata"
 
-	"nimbleterminal.dev/nttide"
-	"nimbleterminal.dev/nttide/astro"
+	"nimbleterminal.dev/ntalmanac/astro"
+	"nimbleterminal.dev/ntalmanac/tide"
 )
 
 const embeddedStation = "8469198"
@@ -26,11 +26,11 @@ func main() {
 func run(args []string, stdout, stderr io.Writer, now func() time.Time) int {
 	loc, err := time.LoadLocation("America/New_York")
 	if err != nil {
-		fmt.Fprintf(stderr, "nttide: %v\n", err)
+		fmt.Fprintf(stderr, "ntalmanac: %v\n", err)
 		return 1
 	}
 
-	fs := flag.NewFlagSet("nttide", flag.ContinueOnError)
+	fs := flag.NewFlagSet("ntalmanac", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	stationID := fs.String("station", embeddedStation, "NOAA station id (only "+embeddedStation+" Stamford Harbor is built in; use -harcon and -datums for others)")
 	date := fs.String("date", "", "first day, YYYY-MM-DD in America/New_York (default today)")
@@ -49,46 +49,46 @@ func run(args []string, stdout, stderr io.Writer, now func() time.Time) int {
 	set := map[string]bool{}
 	fs.Visit(func(f *flag.Flag) { set[f.Name] = true })
 	if set["lat"] != set["lon"] {
-		fmt.Fprintln(stderr, "nttide: -lat and -lon must be given together")
+		fmt.Fprintln(stderr, "ntalmanac: -lat and -lon must be given together")
 		return 2
 	}
 	if set["lat"] {
 		if !(*lat >= -90 && *lat <= 90) || !(*lon >= -180 && *lon <= 180) {
-			fmt.Fprintf(stderr, "nttide: -lat %v, -lon %v out of range (latitude -90..90, longitude -180..180)\n", *lat, *lon)
+			fmt.Fprintf(stderr, "ntalmanac: -lat %v, -lon %v out of range (latitude -90..90, longitude -180..180)\n", *lat, *lon)
 			return 2
 		}
 		if *harconFile == "" {
-			fmt.Fprintln(stderr, "nttide: -lat and -lon apply only to a custom station (-harcon and -datums)")
+			fmt.Fprintln(stderr, "ntalmanac: -lat and -lon apply only to a custom station (-harcon and -datums)")
 			return 2
 		}
 	}
 	if fs.NArg() > 0 {
-		fmt.Fprintf(stderr, "nttide: unexpected argument %q\n", fs.Arg(0))
+		fmt.Fprintf(stderr, "ntalmanac: unexpected argument %q\n", fs.Arg(0))
 		return 2
 	}
 	if *days < 1 {
-		fmt.Fprintf(stderr, "nttide: -days must be at least 1, got %d\n", *days)
+		fmt.Fprintf(stderr, "ntalmanac: -days must be at least 1, got %d\n", *days)
 		return 2
 	}
 
-	var st *nttide.Station
+	var st *tide.Station
 	switch {
 	case *harconFile != "" || *datumsFile != "":
 		if *harconFile == "" || *datumsFile == "" {
-			fmt.Fprintln(stderr, "nttide: -harcon and -datums must be given together")
+			fmt.Fprintln(stderr, "ntalmanac: -harcon and -datums must be given together")
 			return 2
 		}
 		h, err := os.ReadFile(*harconFile)
 		if err != nil {
-			fmt.Fprintf(stderr, "nttide: %v\n", err)
+			fmt.Fprintf(stderr, "ntalmanac: %v\n", err)
 			return 1
 		}
 		d, err := os.ReadFile(*datumsFile)
 		if err != nil {
-			fmt.Fprintf(stderr, "nttide: %v\n", err)
+			fmt.Fprintf(stderr, "ntalmanac: %v\n", err)
 			return 1
 		}
-		if st, err = nttide.ParseNOAA(h, d); err != nil {
+		if st, err = tide.ParseNOAA(h, d); err != nil {
 			fmt.Fprintf(stderr, "%v\n", err)
 			return 1
 		}
@@ -96,9 +96,9 @@ func run(args []string, stdout, stderr io.Writer, now func() time.Time) int {
 			st.Lat, st.Lon = *lat, *lon
 		}
 	case *stationID == embeddedStation:
-		st = nttide.Stamford()
+		st = tide.Stamford()
 	default:
-		fmt.Fprintf(stderr, "nttide: station %s is not built in (only %s); download its harcon.json and datums.json (units=metric) and pass -harcon and -datums\n", *stationID, embeddedStation)
+		fmt.Fprintf(stderr, "ntalmanac: station %s is not built in (only %s); download its harcon.json and datums.json (units=metric) and pass -harcon and -datums\n", *stationID, embeddedStation)
 		return 1
 	}
 
@@ -112,7 +112,7 @@ func run(args []string, stdout, stderr io.Writer, now func() time.Time) int {
 		y, m, d := now().In(loc).Date()
 		first = time.Date(y, m, d, 0, 0, 0, 0, loc)
 	} else if first, err = time.ParseInLocation("2006-01-02", *date, loc); err != nil {
-		fmt.Fprintf(stderr, "nttide: bad -date %q, want YYYY-MM-DD\n", *date)
+		fmt.Fprintf(stderr, "ntalmanac: bad -date %q, want YYYY-MM-DD\n", *date)
 		return 2
 	}
 
@@ -131,7 +131,7 @@ func run(args []string, stdout, stderr io.Writer, now func() time.Time) int {
 }
 
 // printDay writes the block for the local calendar day starting at midnight day.
-func printDay(w io.Writer, st *nttide.Station, day time.Time, datum string) error {
+func printDay(w io.Writer, st *tide.Station, day time.Time, datum string) error {
 	loc := day.Location()
 	next := time.Date(day.Year(), day.Month(), day.Day()+1, 0, 0, 0, 0, loc)
 	events, err := st.Extremes(day, next, datum)

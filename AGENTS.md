@@ -1,8 +1,8 @@
-# Working on nttide
+# Working on ntalmanac
 
 ## Overview
 
-`nttide` (`nimbleterminal.dev/nttide`) is a pure-Go library for offline NOAA harmonic tide prediction, with an `astro` subpackage for sun and moon position and events. It is used by games and tide apps on the Nimble Terminal platform.
+`ntalmanac` (`nimbleterminal.dev/ntalmanac`) is a pure-Go offline nautical and celestial almanac library: `tide` predicts tides from NOAA harmonic constituents, and `astro` computes sun and moon positions, phases, and rise/set/twilight events. It is used by games and coastal/sky apps on the Nimble Terminal platform.
 
 ## Core Constraints
 
@@ -14,7 +14,7 @@
 - **Sun/moon vectors** (astro): direction points toward the body, `x = cos(alt)·sin(az)`, `y = cos(alt)·cos(az)`, `z = sin(alt)`, azimuth clockwise from north.
 - **FMA hygiene**: wrap float products feeding sums as `float64(a*b) + c` where cheap. Bit-exactness across architectures is not required.
 - **Errors, not silent zeros**: an unknown or missing datum returns an error naming it and the available ones.
-- **Pinned data**: embedded or pinned NOAA data records its source URL and retrieval date (`SOURCE.md`). NOAA data is public domain.
+- **Pinned data**: embedded or pinned NOAA and USNO/NASA data records its source URL and retrieval date (`SOURCE.md`). Public-domain sources only.
 - **Accuracy targets**: tide high/low within ±6 min and ±3 cm of NOAA; 6-minute heights RMS ≤ 3 cm, max ≤ 6 cm; sun rise/set ±1 min; moon position ±0.5°. Never loosen a tolerance to make a test pass.
 
 ## Verification

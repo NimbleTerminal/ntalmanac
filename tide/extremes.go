@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Neomantra Corp.
 
-package nttide
+package tide
 
 import (
 	"fmt"
@@ -71,7 +71,7 @@ const (
 // reported as an extreme.
 func (s *Station) Extremes(from, to time.Time, datum string) ([]Event, error) {
 	if from.After(to) {
-		return nil, fmt.Errorf("nttide: Extremes range is reversed: from %s is after to %s", from.UTC().Format(time.RFC3339), to.UTC().Format(time.RFC3339))
+		return nil, fmt.Errorf("tide: Extremes range is reversed: from %s is after to %s", from.UTC().Format(time.RFC3339), to.UTC().Format(time.RFC3339))
 	}
 	off, err := s.DatumOffset(datum)
 	if err != nil {
