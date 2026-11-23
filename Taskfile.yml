@@ -20,13 +20,13 @@ tasks:
   fmt:
     desc: 'Format Go source'
     cmds:
-      - gofmt -w .
+      - find . -name '*.go' -not -path './.task/*' -exec gofmt -w {} +
 
   fmt-check:
     desc: 'Check Go formatting without changing files'
     cmds:
       - |
-        files="$(gofmt -l .)"
+        files="$(find . -name '*.go' -not -path './.task/*' -exec gofmt -l {} +)"
         if [ -n "$files" ]; then printf '%s\n' "$files"; exit 1; fi
 
   go-tidy-check:
@@ -34,12 +34,15 @@ tasks:
     desc: 'Check module metadata without changing files'
     cmds:
       - go mod tidy -diff
+      - go -C examples mod tidy -diff
 
   vet:
-    desc: 'Vet for the host and every supported target'
+    desc: 'Vet root and examples for the host and every supported target'
     cmds:
       - go vet -mod=readonly ./...
       - task: cross
+      - go -C examples vet -mod=readonly ./...
+      - GOOS=js GOARCH=wasm go -C examples vet -mod=readonly ./...
 
   cross:
     desc: 'Vet across darwin, linux, windows, and js/wasm without cgo'
@@ -48,9 +51,10 @@ tasks:
         cmd: GOOS={{splitList "/" .ITEM | first}} GOARCH={{splitList "/" .ITEM | last}} go vet -mod=readonly ./...
 
   test:
-    desc: 'Run tests (including fuzz seed corpora)'
+    desc: 'Run root and example tests (including fuzz seed corpora)'
     cmds:
       - go test -mod=readonly -count=1 ./...
+      - go -C examples test -mod=readonly -count=1 ./...
 
   test-race:
     desc: 'Run tests with the race detector'
@@ -58,16 +62,68 @@ tasks:
       CGO_ENABLED: '1'
     cmds:
       - go test -mod=readonly -race -count=1 ./...
+      - go -C examples test -mod=readonly -race -count=1 ./...
 
   wasm:
-    desc: 'Build for js/wasm (zero-dependency, no-CGO gate)'
+    desc: 'Build root library and CLI for js/wasm (zero-dependency, no-CGO gate)'
     cmds:
       - GOOS=js GOARCH=wasm go build -mod=readonly ./...
 
   build:
-    desc: 'Build all packages'
+    desc: 'Build all packages and examples'
     cmds:
       - go build -mod=readonly ./...
+      - go -C examples build -mod=readonly ./...
+
+  ###############################################################################
+  # Interactive Demos & Browser WebAssembly Gallery
+
+  run-tidechart:
+    desc: 'Run the interactive Stamford Harbor Tide & Twilight chart TUI'
+    cmds:
+      - go -C examples run ./tidechart
+
+  run-skydome:
+    desc: 'Run the interactive SKY2000 stereographic planisphere TUI'
+    cmds:
+      - go -C examples run ./skydome
+
+  run-celnav:
+    desc: 'Run the interactive coastal sextant & nautical almanac workbench TUI'
+    cmds:
+      - go -C examples run ./celnav
+
+  screenshots:
+    desc: 'Regenerate docs/images/*.png screenshots from example render tests'
+    cmds:
+      - ALMANAC_WRITE_PNG={{.ROOT_DIR}}/docs/images go -C examples test -count=1 -run 'TestDraw|TestSkyDome' ./tidechart ./skydome
+
+  web:build:
+    desc: 'Compile WASM demos and assemble the static browser gallery in web/'
+    cmds:
+      - mkdir -p web/demos
+      - for: ['tidechart', 'skydome', 'celnav']
+        cmd: GOOS=js GOARCH=wasm go -C examples build -mod=readonly -trimpath -ldflags='-s -w' -o ../web/demos/{{.ITEM}}.wasm ./{{.ITEM}}
+      - go -C examples tool booba-assets --no-index ../web
+      - cp LICENSE web/LICENSE
+
+  web:check:
+    desc: 'Verify static browser assets and smoke-test all WASM demos in Node'
+    cmds:
+      - node --check web/site.js
+      - node scripts/check-site.mjs
+      - node scripts/smoke-demo.mjs
+
+  web:serve:
+    desc: 'Build and serve the browser gallery locally at http://127.0.0.1:8018'
+    deps: [web:build]
+    cmds:
+      - python3 -m http.server 8018 --bind 127.0.0.1 --directory web
+
+  web:clean:
+    desc: 'Remove generated runtime assets under web/'
+    cmds:
+      - rm -rf web/demos web/booba web/ntwebterm web/ghostty-web web/wasm_exec.js web/LICENSE
 
   ###############################################################################
   # Fuzzing. Targets are FuzzXxx functions in fuzz_test.go files; go test runs
@@ -83,7 +139,7 @@ tasks:
       - |
         set -eu
         failed=0
-        dirs=$(grep -rl --include='*_test.go' --exclude-dir=.task '^func Fuzz' . | sed 's|/[^/]*$||' | sort -u)
+        dirs=$(grep -rl --include='*_test.go' --exclude-dir=.task --exclude-dir=examples --exclude-dir=web '^func Fuzz' . | sed 's|/[^/]*$||' | sort -u)
         for dir in $dirs; do
           for target in $(go test -mod=readonly -list '^Fuzz' "$dir" | grep '^Fuzz'); do
             echo "== $dir $target"
@@ -101,7 +157,7 @@ tasks:
     cmds:
       - |
         set -eu
-        set -- $(grep -rl --include='*_test.go' --exclude-dir=.task '^func {{.TARGET}}(' . | sed 's|/[^/]*$||' | sort -u)
+        set -- $(grep -rl --include='*_test.go' --exclude-dir=.task --exclude-dir=examples --exclude-dir=web '^func {{.TARGET}}(' . | sed 's|/[^/]*$||' | sort -u)
         if [ $# -ne 1 ]; then
           echo "expected one package to define {{.TARGET}}, found: $*" >&2
           exit 1
@@ -122,3 +178,4 @@ tasks:
     desc: 'Remove generated artifacts'
     cmds:
       - rm -rf bin dist .task
+      - task: web:clean

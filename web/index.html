@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <title>ntalmanac — Tide &amp; Celestial Almanac Demos</title>
+    <link rel="stylesheet" href="site.css" />
+  </head>
+  <body>
+    <header>
+      <div class="brand">
+        <strong>ntalmanac</strong>
+        <span>Offline Tide &amp; Celestial Almanac in WebAssembly</span>
+      </div>
+      <nav aria-label="Demos">
+        <a data-demo="tidechart" href="?demo=tidechart">Tide Chart</a>
+        <a data-demo="skydome" href="?demo=skydome">Sky Dome</a>
+        <a data-demo="celnav" href="?demo=celnav">Celestial Nav</a>
+      </nav>
+      <div class="meta">
+        <span id="status">Loading…</span>
+        <button id="restart" type="button" title="Reload demo">Restart ↻</button>
+        <a href="https://github.com/NimbleTerminal/ntalmanac">GitHub</a>
+        <a href="LICENSE">MIT</a>
+      </div>
+    </header>
+    <section id="controls" aria-label="Demo controls"></section>
+    <main>
+      <div id="terminal"></div>
+    </main>
+    <footer>
+      <span id="help"></span>
+      <span>
+        Powered by <a href="https://pkg.go.dev/nimbleterminal.dev/booba">booba</a> &amp;
+        <a href="https://pkg.go.dev/nimbleterminal.dev/ntpicture">ntpicture</a> ·
+        Made by <a href="https://nimble.markets">Nimble.Markets</a>
+      </span>
+    </footer>
+    <script src="wasm_exec.js"></script>
+    <script type="module" src="site.js"></script>
+  </body>
+</html>

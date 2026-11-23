@@ -1,0 +1,296 @@
+// Copyright (c) 2026 Neomantra Corp.
+
+package main
+
+import (
+	"fmt"
+	"image"
+	"image/color"
+	"math"
+	"strings"
+	"time"
+
+	"charm.land/lipgloss/v2"
+	"nimbleterminal.dev/ntalmanac/astro"
+	"nimbleterminal.dev/ntalmanac/examples/internal/demohelp"
+	"nimbleterminal.dev/ntalmanac/tide"
+)
+
+const (
+	chartW = 760
+	chartH = 380
+)
+
+var (
+	colBg        = color.RGBA{0x0d, 0x12, 0x1a, 0xff}
+	colNight     = color.RGBA{0x0b, 0x10, 0x1d, 0xff}
+	colAstro     = color.RGBA{0x11, 0x1a, 0x2f, 0xff}
+	colNautical  = color.RGBA{0x19, 0x29, 0x48, 0xff}
+	colCivil     = color.RGBA{0x2b, 0x43, 0x6b, 0xff}
+	colDay       = color.RGBA{0x36, 0x5c, 0x86, 0xff}
+	colWaterFill = color.RGBA{0x1d, 0x6f, 0x96, 0x88}
+	colCurve     = color.RGBA{0x4d, 0xd8, 0xf0, 0xff}
+	colGrid      = color.RGBA{0x2a, 0x37, 0x4b, 0xff}
+	colZero      = color.RGBA{0x7b, 0x90, 0xa8, 0xff}
+	colMHW       = color.RGBA{0xe5, 0x9f, 0x42, 0xcc}
+	colCursor    = color.RGBA{0xff, 0xd1, 0x66, 0xff}
+	colHigh      = color.RGBA{0x8d, 0xe3, 0xb6, 0xff}
+	colLow       = color.RGBA{0xf4, 0xa2, 0x61, 0xff}
+	colText      = color.RGBA{0xe4, 0xe8, 0xee, 0xff}
+	colMuted     = color.RGBA{0x95, 0xa5, 0xb8, 0xff}
+	colCard      = color.RGBA{0x14, 0x1c, 0x28, 0xee}
+)
+
+func skyBandColor(sunAlt float64) color.RGBA {
+	switch {
+	case sunAlt >= -0.833:
+		return colDay
+	case sunAlt >= -6:
+		return colCivil
+	case sunAlt >= -12:
+		return colNautical
+	case sunAlt >= -18:
+		return colAstro
+	default:
+		return colNight
+	}
+}
+
+func drawTideChart(st *tide.Station, loc *time.Location, at time.Time, datum string, windowHours int) *image.RGBA {
+	c := demohelp.NewCanvas(chartW, chartH, colBg)
+
+	const (
+		padL = 56
+		padR = 24
+		padT = 56
+		padB = 42
+	)
+	plotX0, plotY0 := padL, padT
+	plotX1, plotY1 := chartW-padR, chartH-padB
+	plotW := plotX1 - plotX0
+	plotH := plotY1 - plotY0
+
+	half := time.Duration(windowHours/2) * time.Hour
+	tStart := at.Add(-half)
+	tEnd := tStart.Add(time.Duration(windowHours) * time.Hour)
+
+	// Sample tide heights and sky bands across the horizontal axis.
+	const samples = 240
+	heights := make([]float64, samples+1)
+	minH, maxH := math.Inf(1), math.Inf(-1)
+	for i := 0; i <= samples; i++ {
+		frac := float64(i) / samples
+		ts := tStart.Add(time.Duration(frac * float64(tEnd.Sub(tStart))))
+		h, _ := st.Height(ts, datum)
+		heights[i] = h
+		if h < minH {
+			minH = h
+		}
+		if h > maxH {
+			maxH = h
+		}
+	}
+
+	// Include 0 (chosen datum) and MHW in vertical scale so reference lines stay visible.
+	mhwOff, _ := st.DatumOffset(datum)
+	mhwInDatum := (st.Datums[tide.MHW] - st.Datums[tide.MSL]) - mhwOff
+	minH = min(minH, 0) - 0.35
+	maxH = max(maxH, mhwInDatum) + 0.45
+	if maxH-minH < 1.0 {
+		maxH = minH + 1.0
+	}
+
+	yOf := func(h float64) float64 {
+		return float64(plotY1) - (h-minH)/(maxH-minH)*float64(plotH)
+	}
+	xOf := func(ts time.Time) float64 {
+		return float64(plotX0) + float64(ts.Sub(tStart))/float64(tEnd.Sub(tStart))*float64(plotW)
+	}
+
+	// 1. Twilight and daylight sky columns.
+	const skyCols = 136
+	for i := 0; i < skyCols; i++ {
+		x0 := plotX0 + i*plotW/skyCols
+		x1 := plotX0 + (i+1)*plotW/skyCols
+		mid := tStart.Add(time.Duration((float64(i) + 0.5) / skyCols * float64(tEnd.Sub(tStart))))
+		sun := astro.Sun(mid, st.Lat, st.Lon)
+		c.Rect(x0, plotY0, x1, plotY1, skyBandColor(sun.Altitude))
+	}
+
+	// 2. Horizontal meter gridlines + datum & MHW reference lines.
+	for m := math.Ceil(minH); m <= math.Floor(maxH); m += 0.5 {
+		y := int(math.Round(yOf(m)))
+		if math.Abs(m) < 1e-6 {
+			c.Line(float64(plotX0), float64(y), float64(plotX1), float64(y), 1.6, colZero)
+		} else {
+			c.Line(float64(plotX0), float64(y), float64(plotX1), float64(y), 1.0, colGrid)
+		}
+		if math.Abs(math.Mod(m, 1.0)) < 1e-6 {
+			c.Text(plotX0-6, y-6, 1, 1, fmt.Sprintf("%+.0fm", m), colMuted)
+		}
+	}
+	yMHW := yOf(mhwInDatum)
+	if yMHW > float64(plotY0+8) && yMHW < float64(plotY1-8) {
+		c.Line(float64(plotX0), yMHW, float64(plotX1), yMHW, 1.2, colMHW)
+		c.Text(plotX1-4, int(yMHW)-14, 1, 1, fmt.Sprintf("MHW %+.2fm", mhwInDatum), colMHW)
+	}
+
+	// 3. Vertical time gridlines and local clock labels.
+	stepHours := 3
+	if windowHours > 24 {
+		stepHours = 12
+	}
+	localStart := tStart.In(loc)
+	firstTick := time.Date(localStart.Year(), localStart.Month(), localStart.Day(), (localStart.Hour()/stepHours)*stepHours, 0, 0, 0, loc)
+	for tk := firstTick; !tk.After(tEnd); tk = tk.Add(time.Duration(stepHours) * time.Hour) {
+		if tk.Before(tStart) {
+			continue
+		}
+		x := int(math.Round(xOf(tk)))
+		c.Line(float64(x), float64(plotY0), float64(x), float64(plotY1), 1.0, colGrid)
+		lt := tk.In(loc)
+		lbl := lt.Format("15:04")
+		if lt.Hour() == 0 {
+			lbl = lt.Format("Jan 02")
+		}
+		c.Text(x, plotY1+8, 1, 0, lbl, colMuted)
+	}
+
+	// 4. Filled water column under the harmonic curve + antialiased curve stroke.
+	for px := plotX0; px < plotX1; px++ {
+		frac := float64(px-plotX0) / float64(plotW)
+		idx := frac * samples
+		i0 := min(samples-1, int(idx))
+		t := idx - float64(i0)
+		h := heights[i0]*(1-t) + heights[i0+1]*t
+		cy := int(math.Round(yOf(h)))
+		c.Rect(px, cy, px+1, plotY1, colWaterFill)
+	}
+	for i := 0; i < samples; i++ {
+		x0 := float64(plotX0) + float64(i)/samples*float64(plotW)
+		x1 := float64(plotX0) + float64(i+1)/samples*float64(plotW)
+		c.Line(x0, yOf(heights[i]), x1, yOf(heights[i+1]), 2.6, colCurve)
+	}
+
+	// 5. High and low water markers.
+	evs, _ := st.Extremes(tStart, tEnd, datum)
+	for _, ev := range evs {
+		ex, ey := xOf(ev.Time), yOf(ev.Height)
+		col := colLow
+		dy := 8
+		if ev.Kind == tide.High {
+			col = colHigh
+			dy = -18
+		}
+		c.Circle(ex, ey, 4.2, col)
+		if windowHours <= 24 || ev.Kind == tide.High {
+			lbl := fmt.Sprintf("%s %+.2f", ev.Time.In(loc).Format("15:04"), ev.Height)
+			lx := int(math.Max(float64(plotX0+28), math.Min(float64(plotX1-28), ex)))
+			c.Text(lx, int(ey)+dy, 1, 0, lbl, col)
+		}
+	}
+
+	// 6. Live cursor at `at`.
+	state, _ := st.State(at, datum)
+	cx, cy := xOf(at), yOf(state.Height)
+	c.Line(cx, float64(plotY0), cx, float64(plotY1), 1.6, colCursor)
+	c.Circle(cx, cy, 6.0, colCursor)
+	c.Circle(cx, cy, 2.8, colBg)
+
+	// Plot frame border.
+	c.Line(float64(plotX0), float64(plotY0), float64(plotX1), float64(plotY0), 1.2, colGrid)
+	c.Line(float64(plotX0), float64(plotY1), float64(plotX1), float64(plotY1), 1.2, colGrid)
+	c.Line(float64(plotX0), float64(plotY0), float64(plotX0), float64(plotY1), 1.2, colGrid)
+	c.Line(float64(plotX1), float64(plotY0), float64(plotX1), float64(plotY1), 1.2, colGrid)
+
+	// 7. Header banner + lunar phase badge.
+	arrow := "falling"
+	if state.Rising {
+		arrow = "rising"
+	}
+	localAt := at.In(loc)
+	c.Text(plotX0, 12, 1, -1, fmt.Sprintf("%s (%s)  ·  %s", st.Name, st.ID, localAt.Format("Mon 2006-01-02 15:04 MST")), colText)
+	c.Text(plotX0, 30, 1, -1, fmt.Sprintf("Tide %+.2f m %s (%s %+.2f m/h)  ·  Next %s %s (%+.2f m)",
+		state.Height, datum, arrow, state.RateMPerHour,
+		state.Next.Kind, state.Next.Time.In(loc).Format("15:04"), state.Next.Height), colCurve)
+
+	phase := astro.MoonPhase(at)
+	sunPos := astro.Sun(at, st.Lat, st.Lon)
+	moonPos := astro.Moon(at, st.Lat, st.Lon)
+	c.RoundedRect(float64(chartW-236), 8, float64(chartW-padR), 48, 6, colCard)
+	c.MoonDisc(float64(chartW-216), 28, 13, phase.Illumination, phase.Waxing,
+		color.RGBA{0xe6, 0xec, 0xf5, 0xff}, color.RGBA{0x22, 0x2c, 0x3c, 0xff})
+	c.Text(chartW-195, 13, 1, -1, fmt.Sprintf("%s (%.0f%%)", phase.Name, phase.Illumination*100), colText)
+	c.Text(chartW-195, 29, 1, -1, fmt.Sprintf("Sun %+.0f°  Moon %+.0f°", sunPos.Altitude, moonPos.Altitude), colMuted)
+
+	c.Text(chartW/2, chartH-16, 1, 0, fmt.Sprintf("%dh harmonic window · datum %s · shaded by solar twilight", windowHours, datum), colMuted)
+	return c.Img
+}
+
+var (
+	cellCurve = lipgloss.NewStyle().Foreground(lipgloss.Color("#4dd8f0")).Bold(true)
+	cellNow   = lipgloss.NewStyle().Foreground(lipgloss.Color("#ffd166")).Bold(true)
+	cellDim   = lipgloss.NewStyle().Foreground(lipgloss.Color("#7d8899"))
+)
+
+// textTideChart renders a compact cell-mode harmonic tide plot for any terminal.
+func textTideChart(st *tide.Station, loc *time.Location, at time.Time, datum string, windowHours, cols, rows int) string {
+	w := max(48, min(92, cols-10))
+	h := max(8, min(16, rows-4))
+	half := time.Duration(windowHours/2) * time.Hour
+	tStart := at.Add(-half)
+	span := time.Duration(windowHours) * time.Hour
+
+	vals := make([]float64, w)
+	minH, maxH := math.Inf(1), math.Inf(-1)
+	for x := 0; x < w; x++ {
+		ts := tStart.Add(time.Duration(float64(x) / float64(w-1) * float64(span)))
+		v, _ := st.Height(ts, datum)
+		vals[x] = v
+		minH = min(minH, v)
+		maxH = max(maxH, v)
+	}
+	minH = min(minH, 0) - 0.2
+	maxH = max(maxH, 0.5) + 0.2
+
+	grid := make([][]string, h)
+	for r := 0; r < h; r++ {
+		grid[r] = make([]string, w)
+		for x := 0; x < w; x++ {
+			grid[r][x] = " "
+		}
+	}
+	zeroRow := int(math.Round((maxH - 0) / (maxH - minH) * float64(h-1)))
+	if zeroRow >= 0 && zeroRow < h {
+		for x := 0; x < w; x++ {
+			grid[zeroRow][x] = cellDim.Render("─")
+		}
+	}
+	nowCol := w / 2
+	for x := 0; x < w; x++ {
+		r := int(math.Round((maxH - vals[x]) / (maxH - minH) * float64(h-1)))
+		r = max(0, min(h-1, r))
+		if x == nowCol {
+			for rr := 0; rr < h; rr++ {
+				if rr != r {
+					grid[rr][x] = cellNow.Render("│")
+				}
+			}
+			grid[r][x] = cellNow.Render("◆")
+		} else {
+			grid[r][x] = cellCurve.Render("•")
+		}
+	}
+
+	var b strings.Builder
+	for r := 0; r < h; r++ {
+		lvl := maxH - float64(r)/float64(h-1)*(maxH-minH)
+		fmt.Fprintf(&b, "%+5.1fm │%s│\n", lvl, strings.Join(grid[r], ""))
+	}
+	fmt.Fprintf(&b, "       └%s┘\n", strings.Repeat("─", w))
+	fmt.Fprintf(&b, "        %-*s%s%*s",
+		w/3, tStart.In(loc).Format("15:04"),
+		at.In(loc).Format("15:04"),
+		w-w/3-5, tStart.Add(span).In(loc).Format("15:04"))
+	return b.String()
+}

@@ -3,9 +3,15 @@
 <p>
     <a href="https://github.com/NimbleTerminal/ntalmanac/tags"><img src="https://img.shields.io/github/tag/NimbleTerminal/ntalmanac.svg" alt="Latest Release"></a>
     <a href="https://pkg.go.dev/nimbleterminal.dev/ntalmanac"><img src="https://pkg.go.dev/badge/nimbleterminal.dev/ntalmanac.svg" alt="Go Reference"></a>
-    <a href="https://github.com/NimbleTerminal/ntalmanac/actions/workflows/ci.yml"><img src="https://github.com/NimbleTerminal/ntalmanac/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
+    <a href="https://github.com/NimbleTerminal/ntalmanac/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/NimbleTerminal/ntalmanac/ci.yml?label=CI" alt="CI"></a>
+    <a href="https://nimbleterminal.github.io/ntalmanac/"><img src="https://img.shields.io/badge/demo-WebAssembly-4dd8f0.svg" alt="Live Demo"></a>
     <a href="./LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue.svg" alt="License: MIT"></a>
     <a href="./CODE_OF_CONDUCT.md"><img src="https://img.shields.io/badge/Contributor%20Covenant-2.1-4baaaa.svg" alt="Code Of Conduct"></a>
+</p>
+
+<p>
+    <a href="https://nimbleterminal.github.io/ntalmanac/?demo=tidechart"><img src="docs/images/tidechart.png" width="49%" alt="Stamford Harbor Tide & Twilight Chart Demo"></a>
+    <a href="https://nimbleterminal.github.io/ntalmanac/?demo=skydome"><img src="docs/images/skydome.png" width="49%" alt="SKY2000 Planisphere Demo"></a>
 </p>
 
 `ntalmanac` (`nimbleterminal.dev/ntalmanac`) is a self-contained, pure-Go offline nautical and celestial almanac: harmonic tide prediction from NOAA CO-OPS constituents (`tide`), Sun/Moon/planet/star positions and rise/set/twilight events (`astro`), an embedded 8,884-star naked-eye catalog from NASA Goddard's `SKY2000` Master Catalog v5, and a command-line daily almanac tool (`cmd/ntalmanac`).
@@ -67,6 +73,21 @@ func main() {
 | [`ntalmanac/astro`](./astro) | `Position`, `Phase`, `SunTimes`, `MoonTimes`, `Sun`, `Moon`, `MoonPhase`, `SunEvents`, `MoonEvents`, `SiderealTime`, `LocalSiderealTime` | Apparent topocentric Sun and Moon altitude/azimuth (with Sæmundsson refraction and lunar parallax), lunar illumination/phase, sidereal time (GHA of Aries), and rise/set/twilight events |
 | [`ntalmanac/astro`](./astro) *(planets & stars)* | `PlanetName`, `PlanetState`, `Planet`, `Planets`, `Star`, `StarFrame`, `Stars`, `NavigationalStars`, `StarByName`, `StarPosition`, `StarEquatorial`, `NewStarFrame`, `StarRGB` | Apparent positions and magnitudes of `Mercury`–`Saturn`, embedded 8,884-star `SKY2000` v5 catalog (`V <= 6.5`), 58 USNO navigational stars, zero-allocation sky projection (`ForEachCatalogStar`), and Planckian `B-V` linear sRGB colors |
 | [`ntalmanac/cmd/ntalmanac`](./cmd/ntalmanac) | `ntalmanac` CLI | Offline daily tide, sunrise/sunset/twilight, Moon phase, and optional `-at HH:MM` celestial sight table |
+| [`ntalmanac/examples`](./examples) | `tidechart`, `skydome`, `celnav` | Separate Go module with interactive terminal + browser WebAssembly demos (`bubbletea/v2`, `ntpicture`, `booba`) |
+
+## Demos
+
+Interactive terminal and WebAssembly demos live in [`examples/`](./examples) as an isolated Go module so the root `nimbleterminal.dev/ntalmanac` library stays strictly zero-dependency. Try them in your browser at **[nimbleterminal.github.io/ntalmanac](https://nimbleterminal.github.io/ntalmanac/)** or run them locally:
+
+| Demo | Command | Highlights |
+| --- | --- | --- |
+| **[Tide Chart](./examples/tidechart)** | `task run-tidechart` | Stamford Harbor harmonic tide curve, civil/nautical/astronomical twilight bands, lunar phase icon, datum cycling (`MLLW`/`MSL`/`MHW`/`NAVD88`), 24h/72h window, Kitty/Sixel/cell fallback |
+| **[Sky Dome](./examples/skydome)** | `task run-skydome` | Stereographic overhead planisphere of all 8,884 `SKY2000` stars (`B-V` color temperatures), Sun, Moon, `Mercury`–`Saturn`, and multi-hemisphere observatories (Stamford, Greenwich, Honolulu, Sydney) |
+| **[Celestial Nav](./examples/celnav)** | `task run-celnav` | Coastal sextant workbench pairing harbor tide state with Aries GHA, navigational planets, all 58 USNO navigational stars, and automatic 3-star fix triad selection |
+
+```sh
+task web:serve   # compile WASM demos and serve the gallery at http://127.0.0.1:8018
+```
 
 ## Tide Prediction (`ntalmanac/tide`)
 
