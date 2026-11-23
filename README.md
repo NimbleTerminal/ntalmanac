@@ -81,9 +81,9 @@ Interactive terminal and WebAssembly demos live in [`examples/`](./examples) as 
 
 | Demo | Command | Highlights |
 | --- | --- | --- |
-| **[Tide Chart](./examples/tidechart)** | `task run-tidechart` | Stamford Harbor harmonic tide curve, civil/nautical/astronomical twilight bands, lunar phase icon, datum cycling (`MLLW`/`MSL`/`MHW`/`NAVD88`), 24h/72h window, Kitty/Sixel/cell fallback |
-| **[Sky Dome](./examples/skydome)** | `task run-skydome` | Stereographic overhead planisphere of all 8,884 `SKY2000` stars (`B-V` color temperatures), Sun, Moon, `Mercury`–`Saturn`, and multi-hemisphere observatories (Stamford, Greenwich, Honolulu, Sydney) |
-| **[Celestial Nav](./examples/celnav)** | `task run-celnav` | Coastal sextant workbench pairing harbor tide state with Aries GHA, navigational planets, all 58 USNO navigational stars, and automatic 3-star fix triad selection |
+| **[Tide Chart](./examples/tidechart)** | `task run-tidechart` | Stamford Harbor harmonic tide curve, civil/nautical/astronomical twilight bands, lunar phase icon, mouse/touch click-and-drag scrubbing, datum cycling (`MLLW`/`MSL`/`MHW`/`NAVD88`), Kitty/Sixel/cell fallback |
+| **[Sky Dome](./examples/skydome)** | `task run-skydome` | Stereographic overhead planisphere of all 8,884 `SKY2000` stars (`B-V` colors), Sun, Moon, `Mercury`–`Saturn`, click-to-inspect star/planet reticle, drag/scroll sky rotation, and 5 observatories |
+| **[Celestial Nav](./examples/celnav)** | `task run-celnav` | Coastal sextant workbench pairing harbor tide state with Aries GHA, navigational planets, all 58 USNO navigational stars, wheel scrolling, click-to-inspect `SHA`/`LHA` sight reductions, and 3-star fix triads |
 
 ```sh
 task web:serve   # compile WASM demos and serve the gallery at http://127.0.0.1:8018

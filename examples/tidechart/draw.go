@@ -17,8 +17,18 @@ import (
 )
 
 const (
-	chartW = 760
-	chartH = 380
+	chartW      = 760
+	chartH      = 380
+	chartPadL   = 56
+	chartPadR   = 24
+	chartPadT   = 56
+	chartPadB   = 42
+	chartPlotX0 = chartPadL
+	chartPlotY0 = chartPadT
+	chartPlotX1 = chartW - chartPadR
+	chartPlotY1 = chartH - chartPadB
+	chartPlotW  = chartPlotX1 - chartPlotX0
+	chartPlotH  = chartPlotY1 - chartPlotY0
 )
 
 var (
@@ -59,16 +69,10 @@ func skyBandColor(sunAlt float64) color.RGBA {
 func drawTideChart(st *tide.Station, loc *time.Location, at time.Time, datum string, windowHours int) *image.RGBA {
 	c := demohelp.NewCanvas(chartW, chartH, colBg)
 
-	const (
-		padL = 56
-		padR = 24
-		padT = 56
-		padB = 42
-	)
-	plotX0, plotY0 := padL, padT
-	plotX1, plotY1 := chartW-padR, chartH-padB
-	plotW := plotX1 - plotX0
-	plotH := plotY1 - plotY0
+	plotX0, plotY0 := chartPlotX0, chartPlotY0
+	plotX1, plotY1 := chartPlotX1, chartPlotY1
+	plotW := chartPlotW
+	plotH := chartPlotH
 
 	half := time.Duration(windowHours/2) * time.Hour
 	tStart := at.Add(-half)
@@ -217,7 +221,7 @@ func drawTideChart(st *tide.Station, loc *time.Location, at time.Time, datum str
 	phase := astro.MoonPhase(at)
 	sunPos := astro.Sun(at, st.Lat, st.Lon)
 	moonPos := astro.Moon(at, st.Lat, st.Lon)
-	c.RoundedRect(float64(chartW-236), 8, float64(chartW-padR), 48, 6, colCard)
+	c.RoundedRect(float64(chartW-236), 8, float64(chartW-chartPadR), 48, 6, colCard)
 	c.MoonDisc(float64(chartW-216), 28, 13, phase.Illumination, phase.Waxing,
 		color.RGBA{0xe6, 0xec, 0xf5, 0xff}, color.RGBA{0x22, 0x2c, 0x3c, 0xff})
 	c.Text(chartW-195, 13, 1, -1, fmt.Sprintf("%s (%.0f%%)", phase.Name, phase.Illumination*100), colText)

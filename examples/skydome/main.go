@@ -6,6 +6,7 @@ package main
 
 import (
 	"fmt"
+	"math"
 	"strings"
 	"time"
 	_ "time/tzdata"
@@ -34,6 +35,7 @@ type domeKey struct {
 	siteIdx   int
 	magIdx    int
 	labelMode int
+	selKey    string
 }
 
 type model struct {
@@ -43,6 +45,16 @@ type model struct {
 	siteIdx   int
 	magIdx    int
 	labelMode int
+	sel       skySelection
+
+	dragging       bool
+	dragMoved      bool
+	dragStartCellX int
+	dragStartCellY int
+	dragStartImgX  float64
+	dragStartImgY  float64
+	dragHasImg     bool
+	dragStartAt    time.Time
 
 	pic      *picture.Picture
 	graphic  bool
@@ -94,11 +106,111 @@ func (m *model) bodyRows() int {
 	return max(4, m.height-4)
 }
 
+func (m *model) handleMouse(msg tea.MouseMsg) {
+	ev := msg.Mouse()
+	cols := max(1, m.width)
+	rows := m.bodyRows()
+	cellW, cellH := m.pic.CellPixelSize()
+
+	switch v := msg.(type) {
+	case tea.MouseWheelMsg:
+		switch v.Button {
+		case tea.MouseWheelUp, tea.MouseWheelLeft:
+			m.at = m.at.Add(-15 * time.Minute)
+		case tea.MouseWheelDown, tea.MouseWheelRight:
+			m.at = m.at.Add(15 * time.Minute)
+		}
+
+	case tea.MouseClickMsg:
+		if v.Button == tea.MouseRight {
+			m.playing = !m.playing
+			m.lastTick = time.Time{}
+			return
+		}
+		if v.Button != tea.MouseLeft {
+			return
+		}
+		if ev.Y == 0 {
+			m.playing = !m.playing
+			m.lastTick = time.Time{}
+			return
+		}
+		if ev.Y < 1 || ev.Y >= 1+rows {
+			return
+		}
+		imgX, imgY, ok := demohelp.ContainPoint(cols, rows, cellW, cellH, domeW, domeH, ev.X, ev.Y-1)
+		if m.graphic && ok && imgX >= domeCardX {
+			action, target := cardRowTarget(m.site(), m.at, m.limitMag(), m.sel.active(), imgX, imgY)
+			switch action {
+			case "site":
+				m.siteIdx = (m.siteIdx + 1) % len(sites)
+			case "mag":
+				m.magIdx = (m.magIdx + 1) % len(magCycle)
+			case "clear":
+				m.sel = skySelection{}
+			case "select":
+				if m.sel.key() == target.key() {
+					m.sel = skySelection{}
+				} else {
+					m.sel = target
+				}
+			}
+			return
+		}
+		m.dragging = true
+		m.dragMoved = false
+		m.dragStartCellX = ev.X
+		m.dragStartCellY = ev.Y
+		m.dragStartImgX = imgX
+		m.dragStartImgY = imgY
+		m.dragHasImg = m.graphic && ok
+		m.dragStartAt = m.at
+
+	case tea.MouseMotionMsg:
+		if !m.dragging {
+			return
+		}
+		dx := ev.X - m.dragStartCellX
+		dy := ev.Y - m.dragStartCellY
+		if !m.dragMoved && math.Hypot(float64(dx), float64(dy)) < 1.5 {
+			return
+		}
+		m.dragMoved = true
+		m.playing = false
+		m.lastTick = time.Time{}
+		pxPerCell := demohelp.ContainPixelsPerCellX(cols, rows, cellW, cellH, domeW, domeH)
+		minutes := float64(dx) * pxPerCell * 2.5
+		m.at = m.dragStartAt.Add(time.Duration(minutes * float64(time.Minute)))
+
+	case tea.MouseReleaseMsg:
+		if !m.dragging {
+			return
+		}
+		wasClick := !m.dragMoved
+		m.dragging = false
+		m.dragMoved = false
+		if wasClick && m.dragHasImg {
+			hit := hitTestDome(m.site(), m.at, m.limitMag(), m.dragStartImgX, m.dragStartImgY)
+			if hit.active() && hit.key() == m.sel.key() {
+				m.sel = skySelection{}
+			} else {
+				m.sel = hit
+			}
+		}
+	}
+}
+
 func (m *model) redraw(now time.Time) tea.Cmd {
 	if !m.graphic {
 		return nil
 	}
-	k := domeKey{unix: m.at.Unix() / 30, siteIdx: m.siteIdx, magIdx: m.magIdx, labelMode: m.labelMode}
+	k := domeKey{
+		unix:      m.at.Unix() / 30,
+		siteIdx:   m.siteIdx,
+		magIdx:    m.magIdx,
+		labelMode: m.labelMode,
+		selKey:    m.sel.key(),
+	}
 	if m.hasDrawn && k == m.drawn {
 		return nil
 	}
@@ -106,7 +218,7 @@ func (m *model) redraw(now time.Time) tea.Cmd {
 		return nil
 	}
 	m.drawn, m.hasDrawn, m.awaiting = k, true, now
-	return m.pic.SetImageImmutable(drawSkyDome(m.site(), m.at, m.limitMag(), m.labelMode))
+	return m.pic.SetImageImmutable(drawSkyDome(m.site(), m.at, m.limitMag(), m.labelMode, m.sel))
 }
 
 func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
@@ -120,6 +232,8 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		case " ", "space":
 			m.playing = !m.playing
 			m.lastTick = time.Time{}
+		case "esc", "escape":
+			m.sel = skySelection{}
 		case ".":
 			m.at = m.at.Add(15 * time.Minute)
 		case ",":
@@ -140,6 +254,9 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			cmds = append(cmds, m.pic.SetVisible(m.graphic))
 		}
 		cmds = append(cmds, m.redraw(time.Now()))
+	case tea.MouseMsg:
+		m.handleMouse(v)
+		cmds = append(cmds, m.redraw(time.Now()))
 	case tea.WindowSizeMsg:
 		m.width, m.height = v.Width, v.Height
 		cmds = append(cmds, m.pic.SetSize(m.width, m.bodyRows()))
@@ -158,6 +275,7 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case picture.PresentedMsg:
 		if v.Owner == m.pic {
 			m.awaiting = time.Time{}
+			cmds = append(cmds, m.redraw(time.Now()))
 		}
 	case picture.StaleFrameMsg:
 		if v.Owner == m.pic {
@@ -198,8 +316,12 @@ func (m *model) Summary() string {
 	if !m.graphic {
 		rend = "cells"
 	}
-	return fmt.Sprintf("SkyDome [%s]: site=%s mag=%.1f labels=%s view=%s",
+	base := fmt.Sprintf("SkyDome [%s]: site=%s mag=%.1f labels=%s view=%s",
 		mode, m.site().Short, m.limitMag(), labelNames[m.labelMode], rend)
+	if m.sel.active() {
+		return base + " sel=" + m.sel.shortLabel()
+	}
+	return base
 }
 
 func (m *model) View() tea.View {
@@ -219,8 +341,12 @@ func (m *model) View() tea.View {
 	}
 	body = lipgloss.Place(max(1, m.width), m.bodyRows(), lipgloss.Center, lipgloss.Center, body)
 
-	status := styleDim.Render(fmt.Sprintf("overhead view (N up, E left, W right) · V <= %.1f · labels: %s", m.limitMag(), labelNames[m.labelMode]))
-	footer := styleDim.Render(fmt.Sprintf("space: play/pause · ,/.: ±15m · [/]: ±1h · p: place (%s) · l: labels · m: mag · g: %s · q: quit",
+	selHint := "click star/planet to inspect"
+	if m.sel.active() {
+		selHint = "selected: " + m.sel.shortLabel() + " (esc to clear)"
+	}
+	status := styleDim.Render(fmt.Sprintf("overhead view (N up, E left, W right) · V <= %.1f · %s", m.limitMag(), selHint))
+	footer := styleDim.Render(fmt.Sprintf("click: inspect · drag/wheel: scrub · space: play · p: %s · l: labels · m: mag · g: %s · q: quit",
 		s.Short, rend))
 
 	clip := lipgloss.NewStyle().MaxWidth(max(1, m.width))
@@ -231,6 +357,7 @@ func (m *model) View() tea.View {
 		clip.Render(footer),
 	}, "\n"))
 	v.AltScreen = true
+	v.MouseMode = tea.MouseModeCellMotion
 	return v
 }
 

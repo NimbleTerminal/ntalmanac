@@ -17,8 +17,12 @@ import (
 )
 
 const (
-	domeW = 840
-	domeH = 420
+	domeW     = 840
+	domeH     = 420
+	domeCX    = 218.0
+	domeCY    = 212.0
+	domeR     = 176.0
+	domeCardX = 424
 )
 
 type sitePreset struct {
@@ -45,12 +49,54 @@ func (s sitePreset) location() *time.Location {
 	return time.FixedZone(s.Short, s.Offset)
 }
 
+// skySelection identifies a user-selected celestial target on the planisphere.
+type skySelection struct {
+	kind   string // "", "sun", "moon", "planet", "star"
+	planet astro.PlanetName
+	star   astro.Star
+}
+
+func (s skySelection) active() bool { return s.kind != "" }
+
+func (s skySelection) key() string {
+	switch s.kind {
+	case "sun", "moon":
+		return s.kind
+	case "planet":
+		return "planet:" + string(s.planet)
+	case "star":
+		return fmt.Sprintf("star:%d", s.star.SKY2000)
+	default:
+		return ""
+	}
+}
+
+func (s skySelection) shortLabel() string {
+	switch s.kind {
+	case "sun":
+		return "Sun"
+	case "moon":
+		return "Moon"
+	case "planet":
+		return string(s.planet)
+	case "star":
+		if s.star.Name != "" {
+			return s.star.Name
+		}
+		if s.star.HR > 0 {
+			return fmt.Sprintf("HR%d", s.star.HR)
+		}
+		return fmt.Sprintf("SKY%d", s.star.SKY2000)
+	default:
+		return ""
+	}
+}
+
 // projectDome maps local horizon unit vector (east, north, up) with up >= 0 onto
 // a zenith-centered stereographic chart of radius R at (cx, cy).
 // Overhead convention: North is up (-Y), East is left (-X), West is right (+X),
 // matching the sky when an observer faces South and looks overhead.
 func projectDome(east, north, up, cx, cy, R float64) (x, y float64) {
-	// Stereographic radial fraction r = cos(alt) / (1 + sin(alt)) in [0, 1].
 	denom := 1 + max(0, up)
 	horiz := math.Hypot(east, north)
 	if horiz < 1e-12 {
@@ -58,6 +104,11 @@ func projectDome(east, north, up, cx, cy, R float64) (x, y float64) {
 	}
 	scale := (horiz / denom) / horiz * R
 	return cx - east*scale, cy - north*scale
+}
+
+func projectAltAz(altDeg, azDeg, cx, cy, R float64) (x, y float64) {
+	altR, azR := altDeg*math.Pi/180, azDeg*math.Pi/180
+	return projectDome(math.Cos(altR)*math.Sin(azR), math.Cos(altR)*math.Cos(azR), math.Sin(altR), cx, cy, R)
 }
 
 func srgb8(v float64) uint8 {
@@ -75,7 +126,6 @@ func srgb8(v float64) uint8 {
 
 func starColorRGBA(bv, lum float64) color.RGBA {
 	r, g, b := astro.StarRGB(bv)
-	// Lift bright cores gently toward white while preserving chromatic hue.
 	lift := 0.30 * lum
 	r = (r*(1-lift) + lift) * lum
 	g = (g*(1-lift) + lift) * lum
@@ -83,21 +133,133 @@ func starColorRGBA(bv, lum float64) color.RGBA {
 	return color.RGBA{R: srgb8(r), G: srgb8(g), B: srgb8(b), A: 255}
 }
 
-func drawSkyDome(site sitePreset, at time.Time, limitMag float64, labelMode int) *image.RGBA {
+// hitTestDome finds the closest visible celestial body within 16 px of (imgX, imgY)
+// on the stereographic planisphere, weighting bright objects slightly when close.
+func hitTestDome(site sitePreset, at time.Time, limitMag, imgX, imgY float64) skySelection {
+	if math.Hypot(imgX-domeCX, imgY-domeCY) > domeR+14 {
+		return skySelection{}
+	}
+	bestScore := 16.0
+	var best skySelection
+
+	tryBody := func(px, py, bonus float64, cand skySelection) {
+		d := math.Hypot(imgX-px, imgY-py)
+		if d > 16.0 {
+			return
+		}
+		score := d - bonus
+		if score < bestScore {
+			bestScore = score
+			best = cand
+		}
+	}
+
+	if sun := astro.Sun(at, site.Lat, site.Lon); sun.Altitude > 0 {
+		sx, sy := projectAltAz(sun.Altitude, sun.Azimuth, domeCX, domeCY, domeR)
+		tryBody(sx, sy, 3.0, skySelection{kind: "sun"})
+	}
+	if moon := astro.Moon(at, site.Lat, site.Lon); moon.Altitude > 0 {
+		mx, my := projectAltAz(moon.Altitude, moon.Azimuth, domeCX, domeCY, domeR)
+		tryBody(mx, my, 3.0, skySelection{kind: "moon"})
+	}
+	for _, p := range astro.Planets(at, site.Lat, site.Lon) {
+		if p.Altitude <= 0 {
+			continue
+		}
+		px, py := projectAltAz(p.Altitude, p.Azimuth, domeCX, domeCY, domeR)
+		tryBody(px, py, 2.5, skySelection{kind: "planet", planet: p.Name})
+	}
+
+	frame := astro.NewStarFrame(at, site.Lat, site.Lon)
+	frame.ForEachCatalogStar(limitMag, func(s astro.Star, east, north, up float64) {
+		if up <= 0 {
+			return
+		}
+		px, py := projectDome(east, north, up, domeCX, domeCY, domeR)
+		bonus := max(0, min(2.2, (3.0-s.Vmag)*0.55))
+		tryBody(px, py, bonus, skySelection{kind: "star", star: s})
+	})
+	return best
+}
+
+// cardRowTarget maps a click on the right-hand almanac card at (imgX, imgY) to an
+// action ("site", "mag", "select", or "").
+func cardRowTarget(site sitePreset, at time.Time, limitMag float64, hasSel bool, imgX, imgY float64) (action string, sel skySelection) {
+	if imgX < domeCardX || imgX > domeW-16 || imgY < 16 || imgY > domeH-16 {
+		return "", skySelection{}
+	}
+	if imgY < 43 {
+		return "site", skySelection{}
+	}
+	if imgY < 61 {
+		return "mag", skySelection{}
+	}
+
+	var upPlanets []astro.PlanetState
+	for _, p := range astro.Planets(at, site.Lat, site.Lon) {
+		if p.Altitude > 0 {
+			upPlanets = append(upPlanets, p)
+		}
+	}
+	frame := astro.NewStarFrame(at, site.Lat, site.Lon)
+	var visNav []astro.Star
+	frame.ForEachCatalogStar(limitMag, func(s astro.Star, _, _, up float64) {
+		if up > 0 && s.Name != "" && (s.NavNumber > 0 || s.Name == "Polaris") {
+			visNav = append(visNav, s)
+		}
+	})
+	sort.Slice(visNav, func(i, j int) bool { return visNav[i].Vmag < visNav[j].Vmag })
+
+	y := 124
+	if hasSel {
+		if imgY >= float64(y-2) && imgY < float64(y+34) {
+			return "clear", skySelection{}
+		}
+		y += 40
+	}
+	y += 17 // VISIBLE PLANETS header
+	if len(upPlanets) == 0 {
+		y += 16
+	} else {
+		for _, p := range upPlanets {
+			if imgY >= float64(y-1) && imgY < float64(y+14) {
+				return "select", skySelection{kind: "planet", planet: p.Name}
+			}
+			y += 15
+		}
+	}
+	y += 10 + 17 // BRIGHTEST NAVIGATIONAL STARS UP header
+	for i := 0; i < len(visNav) && y < domeH-28; i++ {
+		if imgY >= float64(y-1) && imgY < float64(y+14) {
+			return "select", skySelection{kind: "star", star: visNav[i]}
+		}
+		y += 15
+	}
+	return "", skySelection{}
+}
+
+func drawReticle(c demohelp.Canvas, px, py float64, col color.Color) {
+	c.Ring(px, py, 8.5, 1.5, col)
+	c.Line(px-13, py, px-9, py, 1.4, col)
+	c.Line(px+9, py, px+13, py, 1.4, col)
+	c.Line(px, py-13, px, py-9, 1.4, col)
+	c.Line(px, py+9, px, py+13, 1.4, col)
+}
+
+func drawSkyDome(site sitePreset, at time.Time, limitMag float64, labelMode int, sel skySelection) *image.RGBA {
 	bg := color.RGBA{0x0b, 0x0f, 0x17, 0xff}
 	c := demohelp.NewCanvas(domeW, domeH, bg)
 
 	const (
-		cx = 218.0
-		cy = 212.0
-		R  = 176.0
+		cx = domeCX
+		cy = domeCY
+		R  = domeR
 	)
 
 	sun := astro.Sun(at, site.Lat, site.Lon)
 	moon := astro.Moon(at, site.Lat, site.Lon)
 	phase := astro.MoonPhase(at)
 
-	// Tint dome interior lightly during twilight/daylight while keeping stars readable in the chart.
 	domeBg := color.RGBA{0x07, 0x0b, 0x14, 0xff}
 	switch {
 	case sun.Altitude > 0:
@@ -109,7 +271,6 @@ func drawSkyDome(site sitePreset, at time.Time, limitMag float64, labelMode int)
 	}
 	c.Circle(cx, cy, R, domeBg)
 
-	// Altitude circles (30°, 60°, horizon) and cardinal crosshairs.
 	gridCol := color.RGBA{0x22, 0x30, 0x46, 0xff}
 	rimCol := color.RGBA{0x4b, 0x62, 0x82, 0xff}
 	for _, altDeg := range []float64{30, 60} {
@@ -127,7 +288,6 @@ func drawSkyDome(site sitePreset, at time.Time, limitMag float64, labelMode int)
 	c.Text(int(cx-R)-12, int(cy)-6, 1, 0, "E", cardCol)
 	c.Text(int(cx+R)+12, int(cy)-6, 1, 0, "W", cardCol)
 
-	// Project SKY2000 stars via zero-alloc StarFrame.
 	frame := astro.NewStarFrame(at, site.Lat, site.Lon)
 	type labeledStar struct {
 		name    string
@@ -170,7 +330,6 @@ func drawSkyDome(site sitePreset, at time.Time, limitMag float64, labelMode int)
 		}
 	})
 
-	// Track placed label boxes on the planisphere so adjacent stars/planets never collide.
 	var placedLabels []image.Rectangle
 	placeLabel := func(px, py float64, pad int, text string, col color.Color) bool {
 		tw := len([]rune(text)) * 7
@@ -204,17 +363,61 @@ func drawSkyDome(site sitePreset, at time.Time, limitMag float64, labelMode int)
 		return false
 	}
 
-	// Plot Sun, Moon, and naked-eye planets first so their labels get priority.
+	cyanCol := color.RGBA{0x4d, 0xd8, 0xf0, 0xff}
+	goldCol := color.RGBA{0xff, 0xd1, 0x66, 0xff}
+
+	// Highlight selected target first so its reticle and label win placement priority.
+	var selTitle, selDetail string
+	switch sel.kind {
+	case "sun":
+		selTitle = "SELECTED: Sun"
+		selDetail = fmt.Sprintf("alt %+5.1f°  az %5.1f°", sun.Altitude, sun.Azimuth)
+		if sun.Altitude > 0 {
+			sx, sy := projectAltAz(sun.Altitude, sun.Azimuth, cx, cy, R)
+			drawReticle(c, sx, sy, cyanCol)
+		}
+	case "moon":
+		selTitle = fmt.Sprintf("SELECTED: Moon (%s %.0f%%)", phase.Name, phase.Illumination*100)
+		selDetail = fmt.Sprintf("alt %+5.1f°  az %5.1f°  age %.1fd", moon.Altitude, moon.Azimuth, phase.AgeDays)
+		if moon.Altitude > 0 {
+			mx, my := projectAltAz(moon.Altitude, moon.Azimuth, cx, cy, R)
+			drawReticle(c, mx, my, cyanCol)
+		}
+	case "planet":
+		if ps, err := astro.Planet(sel.planet, at, site.Lat, site.Lon); err == nil {
+			selTitle = fmt.Sprintf("SELECTED: %s · V %+4.1f · B-V %+.2f", ps.Name, ps.Vmag, ps.BV)
+			selDetail = fmt.Sprintf("GHA %6.2f°  Dec %+6.2f°  alt %+5.1f°  az %5.1f°", ps.GHA, ps.Dec, ps.Altitude, ps.Azimuth)
+			if ps.Altitude > 0 {
+				px, py := projectAltAz(ps.Altitude, ps.Azimuth, cx, cy, R)
+				drawReticle(c, px, py, cyanCol)
+				placeLabel(px, py, 10, string(ps.Name), cyanCol)
+			}
+		}
+	case "star":
+		_, dec, gha := astro.StarEquatorial(sel.star, at)
+		pos := frame.Position(sel.star)
+		name := sel.shortLabel()
+		if sel.star.Name != "" && sel.star.HR > 0 {
+			selTitle = fmt.Sprintf("SELECTED: %s (HR %d) · V %+4.2f · B-V %+.2f", sel.star.Name, sel.star.HR, sel.star.Vmag, sel.star.BV)
+		} else {
+			selTitle = fmt.Sprintf("SELECTED: %s · V %+4.2f · B-V %+.2f", name, sel.star.Vmag, sel.star.BV)
+		}
+		selDetail = fmt.Sprintf("GHA %6.2f°  Dec %+6.2f°  alt %+5.1f°  az %5.1f°", gha, dec, pos.Altitude, pos.Azimuth)
+		if pos.Altitude > 0 {
+			px, py := projectAltAz(pos.Altitude, pos.Azimuth, cx, cy, R)
+			drawReticle(c, px, py, cyanCol)
+			placeLabel(px, py, 10, name, cyanCol)
+		}
+	}
+
 	if sun.Altitude > 0 {
-		altR, azR := sun.Altitude*math.Pi/180, sun.Azimuth*math.Pi/180
-		px, py := projectDome(math.Cos(altR)*math.Sin(azR), math.Cos(altR)*math.Cos(azR), math.Sin(altR), cx, cy, R)
+		px, py := projectAltAz(sun.Altitude, sun.Azimuth, cx, cy, R)
 		c.Circle(px, py, 7.5, color.RGBA{0xff, 0xb7, 0x03, 0x66})
 		c.Circle(px, py, 4.5, color.RGBA{0xff, 0xe1, 0x69, 0xff})
 		placeLabel(px, py, 8, "Sun", color.RGBA{0xff, 0xe1, 0x69, 0xff})
 	}
 	if moon.Altitude > 0 {
-		altR, azR := moon.Altitude*math.Pi/180, moon.Azimuth*math.Pi/180
-		px, py := projectDome(math.Cos(altR)*math.Sin(azR), math.Cos(altR)*math.Cos(azR), math.Sin(altR), cx, cy, R)
+		px, py := projectAltAz(moon.Altitude, moon.Azimuth, cx, cy, R)
 		c.MoonDisc(px, py, 5.5, phase.Illumination, phase.Waxing,
 			color.RGBA{0xec, 0xf2, 0xf8, 0xff}, color.RGBA{0x2a, 0x35, 0x48, 0xff})
 		placeLabel(px, py, 8, "Moon", color.RGBA{0xd8, 0xe4, 0xf2, 0xff})
@@ -227,20 +430,15 @@ func drawSkyDome(site sitePreset, at time.Time, limitMag float64, labelMode int)
 			continue
 		}
 		upPlanets = append(upPlanets, p)
-		altR, azR := p.Altitude*math.Pi/180, p.Azimuth*math.Pi/180
-		e := math.Cos(altR) * math.Sin(azR)
-		n := math.Cos(altR) * math.Cos(azR)
-		u := math.Sin(altR)
-		px, py := projectDome(e, n, u, cx, cy, R)
+		px, py := projectAltAz(p.Altitude, p.Azimuth, cx, cy, R)
 		pcol := starColorRGBA(p.BV, 1.0)
-		c.Ring(px, py, 5.2, 1.3, color.RGBA{0xff, 0xd1, 0x66, 0xff})
+		c.Ring(px, py, 5.2, 1.3, goldCol)
 		c.Circle(px, py, 2.5, pcol)
-		if labelMode != 2 {
-			placeLabel(px, py, 8, string(p.Name), color.RGBA{0xff, 0xd1, 0x66, 0xff})
+		if labelMode != 2 && !(sel.kind == "planet" && sel.planet == p.Name) {
+			placeLabel(px, py, 8, string(p.Name), goldCol)
 		}
 	}
 
-	// Label prominent stars when enabled (0: top bright, 1: all nav <= 2.6, 2: off).
 	sort.Slice(visNav, func(i, j int) bool { return visNav[i].vmag < visNav[j].vmag })
 	labelCol := color.RGBA{0xb8, 0xd0, 0xeb, 0xff}
 	if labelMode != 2 {
@@ -255,6 +453,9 @@ func drawSkyDome(site sitePreset, at time.Time, limitMag float64, labelMode int)
 			if ls.vmag > maxV || ls.alt < 5 {
 				continue
 			}
+			if sel.kind == "star" && sel.star.Name == ls.name {
+				continue
+			}
 			if placeLabel(ls.x, ls.y, 5, ls.name, labelCol) {
 				shown++
 				if shown >= maxLabels {
@@ -265,14 +466,12 @@ func drawSkyDome(site sitePreset, at time.Time, limitMag float64, labelMode int)
 	}
 
 	// Right-hand almanac readout card.
-	const rx = 424
+	const rx = domeCardX
 	c.RoundedRect(rx, 16, domeW-16, domeH-16, 8, color.RGBA{0x12, 0x19, 0x25, 0xff})
 	loc := site.location()
 	local := at.In(loc)
 	textCol := color.RGBA{0xe4, 0xe8, 0xee, 0xff}
 	muteCol := color.RGBA{0x90, 0xa2, 0xb8, 0xff}
-	cyanCol := color.RGBA{0x4d, 0xd8, 0xf0, 0xff}
-	goldCol := color.RGBA{0xff, 0xd1, 0x66, 0xff}
 
 	c.Text(rx+14, 28, 1, -1, site.Name, textCol)
 	c.Text(rx+14, 45, 1, -1, fmt.Sprintf("Lat %+.2f° Lon %+.2f° · V <= %.1f (%d stars)", site.Lat, site.Lon, limitMag, starCount), muteCol)
@@ -281,7 +480,14 @@ func drawSkyDome(site sitePreset, at time.Time, limitMag float64, labelMode int)
 	c.Text(rx+14, 100, 1, -1, fmt.Sprintf("Sun %+.1f°/%03.0f° · Moon %+.1f° (%s %.0f%%)",
 		sun.Altitude, sun.Azimuth, moon.Altitude, phase.Name, phase.Illumination*100), muteCol)
 
-	y := 126
+	y := 124
+	if selTitle != "" {
+		c.RoundedRect(rx+10, float64(y-3), domeW-26, float64(y+31), 5, color.RGBA{0x18, 0x26, 0x38, 0xff})
+		c.Text(rx+16, y+1, 1, -1, selTitle, cyanCol)
+		c.Text(rx+16, y+16, 1, -1, selDetail, textCol)
+		y += 40
+	}
+
 	c.Text(rx+14, y, 1, -1, "VISIBLE PLANETS", goldCol)
 	y += 17
 	if len(upPlanets) == 0 {
@@ -289,7 +495,11 @@ func drawSkyDome(site sitePreset, at time.Time, limitMag float64, labelMode int)
 		y += 16
 	} else {
 		for _, p := range upPlanets {
-			c.Text(rx+18, y, 1, -1, fmt.Sprintf("%-8s alt %+5.1f°  az %5.1f°  V %+4.1f", p.Name, p.Altitude, p.Azimuth, p.Vmag), textCol)
+			rowCol := textCol
+			if sel.kind == "planet" && sel.planet == p.Name {
+				rowCol = cyanCol
+			}
+			c.Text(rx+18, y, 1, -1, fmt.Sprintf("%-8s alt %+5.1f°  az %5.1f°  V %+4.1f", p.Name, p.Altitude, p.Azimuth, p.Vmag), rowCol)
 			y += 15
 		}
 	}
@@ -299,7 +509,11 @@ func drawSkyDome(site sitePreset, at time.Time, limitMag float64, labelMode int)
 	y += 17
 	for i := 0; i < len(visNav) && y < domeH-28; i++ {
 		s := visNav[i]
-		c.Text(rx+18, y, 1, -1, fmt.Sprintf("%-14s alt %+5.1f°  az %5.1f°  V %+4.2f", s.name, s.alt, s.az, s.vmag), textCol)
+		rowCol := textCol
+		if sel.kind == "star" && sel.star.Name == s.name {
+			rowCol = goldCol
+		}
+		c.Text(rx+18, y, 1, -1, fmt.Sprintf("%-14s alt %+5.1f°  az %5.1f°  V %+4.2f", s.name, s.alt, s.az, s.vmag), rowCol)
 		y += 15
 	}
 
@@ -343,7 +557,6 @@ func textSkyDome(site sitePreset, at time.Time, limitMag float64, rows int) stri
 			return
 		}
 		px, py := projectDome(e, n, u, float64(radX+1), float64(radY+1), float64(radY))
-		// Widen X by 2× for terminal cell aspect ratio.
 		ix := int(math.Round(float64(radX+1) + (px-float64(radX+1))*2))
 		iy := int(math.Round(py))
 		if ix <= 0 || ix >= w-1 || iy <= 0 || iy >= h-1 {
@@ -359,8 +572,7 @@ func textSkyDome(site sitePreset, at time.Time, limitMag float64, rows int) stri
 		if p.Altitude <= 0 {
 			continue
 		}
-		altR, azR := p.Altitude*math.Pi/180, p.Azimuth*math.Pi/180
-		px, py := projectDome(math.Cos(altR)*math.Sin(azR), math.Cos(altR)*math.Cos(azR), math.Sin(altR), float64(radX+1), float64(radY+1), float64(radY))
+		px, py := projectAltAz(p.Altitude, p.Azimuth, float64(radX+1), float64(radY+1), float64(radY))
 		ix := int(math.Round(float64(radX+1) + (px-float64(radX+1))*2))
 		iy := int(math.Round(py))
 		if ix > 0 && ix < w-1 && iy > 0 && iy < h-1 {

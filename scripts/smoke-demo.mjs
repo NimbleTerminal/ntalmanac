@@ -179,8 +179,13 @@ async function smokeDemo(name, steps) {
     assert.ok(totalOutputBytes > 100, `${name}: expected terminal output`);
 
     for (const step of steps) {
+      const prevSummary = latestStatus?.summary ?? '';
       ctx.bubbletea_write(step.input);
-      await waitFor(() => latestStatus?.summary.includes(step.expect), `summary containing "${step.expect}"`);
+      if (step.expectChanged) {
+        await waitFor(() => latestStatus && latestStatus.summary !== prevSummary, 'summary change after input');
+      } else {
+        await waitFor(() => latestStatus?.summary.includes(step.expect), `summary containing "${step.expect}"`);
+      }
     }
 
     const quit = latestStatus.snapshot.actions.find((a) => a.label === 'Quit');
@@ -205,20 +210,26 @@ async function smokeDemo(name, steps) {
 }
 
 await smokeDemo('tidechart', [
-  { input: ' ', expect: 'TideChart [PAUSED]:' },
-  { input: 'd', expect: 'datum=MSL' },
+  // SGR right-click pauses; SGR wheel-down scrubs time; SGR left-click on Moon card cycles datum to MSL.
+  { input: '\x1b[<2;55;16M\x1b[<2;55;16m', expect: 'TideChart [PAUSED]:' },
+  { input: '\x1b[<65;55;16M\x1b[<65;55;16M', expectChanged: true },
+  { input: '\x1b[<0;86;3M\x1b[<0;86;3m', expect: 'datum=MSL' },
   { input: 'w', expect: 'window=72h' },
   { input: 'g', expect: 'view=cells' },
 ]);
 
 await smokeDemo('skydome', [
-  { input: ' ', expect: 'SkyDome [PAUSED]:' },
-  { input: 'p', expect: 'site=Greenwich' },
+  // SGR right-click pauses; SGR left-click on observatory card cycles to Greenwich; clicking star row selects target.
+  { input: '\x1b[<2;30;16M\x1b[<2;30;16m', expect: 'SkyDome [PAUSED]:' },
+  { input: '\x1b[<0;75;3M\x1b[<0;75;3m', expect: 'site=Greenwich' },
+  { input: '\x1b[<0;75;16M\x1b[<0;75;16m', expect: 'sel=' },
   { input: 'm', expect: 'mag=6.5' },
   { input: 'g', expect: 'view=cells' },
 ]);
 
 await smokeDemo('celnav', [
-  { input: ' ', expect: 'CelNav [PAUSED]:' },
-  { input: 'f', expect: 'filter=horizon' },
+  // SGR left-click header pauses; row 12 cycles filter; row 13 selects star sight reduction.
+  { input: '\x1b[<0;10;1M\x1b[<0;10;1m', expect: 'CelNav [PAUSED]:' },
+  { input: '\x1b[<0;10;12M\x1b[<0;10;12m', expect: 'filter=horizon' },
+  { input: '\x1b[<0;10;13M\x1b[<0;10;13m', expect: 'sel=' },
 ]);

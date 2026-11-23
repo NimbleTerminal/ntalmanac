@@ -271,3 +271,52 @@ func (c Canvas) Text(x, y, scale, align int, text string, col color.Color) {
 		}
 	}
 }
+
+func containDims(sw, sh, tw, th int) (iw, ih, ox, oy int) {
+	w, h, cw, ch := int64(sw), int64(sh), int64(tw), int64(th)
+	var iw64, ih64 int64
+	if w*ch >= h*cw {
+		iw64, ih64 = cw, h*cw/w
+	} else {
+		iw64, ih64 = w*ch/h, ch
+	}
+	iw, ih = int(max(iw64, 1)), int(max(ih64, 1))
+	return iw, ih, (tw - iw) / 2, (th - ih) / 2
+}
+
+// ContainPoint maps a 0-based terminal cell (relCellX, relCellY) inside a
+// cols×rows FitContain picture region to source-image pixel coordinates.
+func ContainPoint(cols, rows, cellW, cellH, srcW, srcH, relCellX, relCellY int) (imgX, imgY float64, inside bool) {
+	if cols <= 0 || rows <= 0 || srcW <= 0 || srcH <= 0 || relCellX < 0 || relCellX >= cols || relCellY < 0 || relCellY >= rows {
+		return 0, 0, false
+	}
+	if cellW <= 0 {
+		cellW = 8
+	}
+	if cellH <= 0 {
+		cellH = 16
+	}
+	tw, th := cols*cellW, rows*cellH
+	iw, ih, ox, oy := containDims(srcW, srcH, tw, th)
+	px := (float64(relCellX) + 0.5) * float64(cellW)
+	py := (float64(relCellY) + 0.5) * float64(cellH)
+	imgX = (px - float64(ox)) / float64(iw) * float64(srcW)
+	imgY = (py - float64(oy)) / float64(ih) * float64(srcH)
+	return imgX, imgY, imgX >= 0 && imgX < float64(srcW) && imgY >= 0 && imgY < float64(srcH)
+}
+
+// ContainPixelsPerCellX returns source-image horizontal pixels per terminal cell
+// inside a cols×rows FitContain picture region.
+func ContainPixelsPerCellX(cols, rows, cellW, cellH, srcW, srcH int) float64 {
+	if cols <= 0 || rows <= 0 || srcW <= 0 || srcH <= 0 {
+		return 8
+	}
+	if cellW <= 0 {
+		cellW = 8
+	}
+	if cellH <= 0 {
+		cellH = 16
+	}
+	iw, _, _, _ := containDims(srcW, srcH, cols*cellW, rows*cellH)
+	return float64(srcW) * float64(cellW) / float64(iw)
+}

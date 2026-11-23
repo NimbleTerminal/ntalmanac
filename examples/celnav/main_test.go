@@ -16,8 +16,11 @@ import (
 func TestCelNavTriadAndControls(t *testing.T) {
 	m := newModel()
 	m.Update(tea.WindowSizeMsg{Width: 110, Height: 32})
+	if m.View().MouseMode != tea.MouseModeCellMotion {
+		t.Fatalf("expected MouseModeCellMotion, got %v", m.View().MouseMode)
+	}
 
-	sights, triad := m.computeSights()
+	sights, triad, _ := m.computeSights()
 	if len(sights) < 5 {
 		t.Fatalf("expected >= 5 sextant-band stars at civil dusk, got %d", len(sights))
 	}
@@ -25,13 +28,22 @@ func TestCelNavTriadAndControls(t *testing.T) {
 		t.Fatalf("expected valid 3-star fix triad, got %+v", triad)
 	}
 
-	m.Update(tea.KeyPressMsg{Code: ' ', Text: " "})
+	// Clicking header row pauses; clicking starHeaderRow cycles filter; clicking first star row selects it.
+	m.Update(tea.MouseClickMsg{X: 10, Y: 0, Button: tea.MouseLeft})
 	if !strings.Contains(m.Summary(), "CelNav [PAUSED]:") {
-		t.Fatalf("summary after pause = %q", m.Summary())
+		t.Fatalf("summary after header click = %q", m.Summary())
 	}
-	m.Update(tea.KeyPressMsg{Code: 'f', Text: "f"})
+	m.Update(tea.MouseClickMsg{X: 10, Y: starHeaderRow, Button: tea.MouseLeft})
 	if !strings.Contains(m.Summary(), "filter=horizon") {
-		t.Fatalf("summary after filter cycle = %q", m.Summary())
+		t.Fatalf("summary after filter header click = %q", m.Summary())
+	}
+	m.Update(tea.MouseClickMsg{X: 10, Y: starHeaderRow + 1, Button: tea.MouseLeft})
+	if !strings.Contains(m.Summary(), "sel=") {
+		t.Fatalf("expected star selection in summary, got %q", m.Summary())
+	}
+	m.Update(tea.MouseWheelMsg{X: 10, Y: starHeaderRow + 2, Button: tea.MouseWheelDown})
+	if m.scroll != 2 {
+		t.Fatalf("scroll after wheel down = %d, want 2", m.scroll)
 	}
 
 	// Move to noon, then press 't' to jump to evening civil dusk (Sun ≈ -6°).
@@ -43,7 +55,7 @@ func TestCelNavTriadAndControls(t *testing.T) {
 	}
 
 	plain := ansi.Strip(m.View().Content)
-	if !strings.Contains(plain, "Recommended 3-Star Fix Triad:") || !strings.Contains(plain, "Venus") {
+	if !strings.Contains(plain, "Recommended 3-Star Fix Triad:") || !strings.Contains(plain, "SHA") {
 		t.Errorf("unexpected view output:\n%s", plain)
 	}
 }

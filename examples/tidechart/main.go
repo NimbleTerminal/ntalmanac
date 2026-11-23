@@ -6,6 +6,7 @@ package main
 
 import (
 	"fmt"
+	"math"
 	"strings"
 	"time"
 	_ "time/tzdata"
@@ -43,6 +44,13 @@ type model struct {
 	lastTick    time.Time
 	datumIdx    int
 	windowHours int
+
+	dragging       bool
+	dragMoved      bool
+	dragStartCellX int
+	dragStartImgX  float64
+	dragStartImgY  float64
+	dragStartAt    time.Time
 
 	pic      *picture.Picture
 	graphic  bool
@@ -98,6 +106,149 @@ func (m *model) bodyRows() int {
 	return max(4, m.height-4)
 }
 
+func (m *model) toggleWindow() {
+	if m.windowHours == 24 {
+		m.windowHours = 72
+	} else {
+		m.windowHours = 24
+	}
+}
+
+func (m *model) wheelStep() time.Duration {
+	if m.windowHours > 24 {
+		return 2 * time.Hour
+	}
+	return 30 * time.Minute
+}
+
+func (m *model) jumpPlotX(imgX float64) {
+	span := time.Duration(m.windowHours) * time.Hour
+	tStart := m.at.Add(-span / 2)
+	frac := max(0, min(1, (imgX-float64(chartPlotX0))/float64(chartPlotW)))
+	target := tStart.Add(time.Duration(frac * float64(span)))
+
+	// Snap to a nearby high/low extreme marker when clicked close to it.
+	if evs, err := m.station.Extremes(tStart, tStart.Add(span), m.datum()); err == nil {
+		bestDist := 14.0
+		for _, ev := range evs {
+			ex := float64(chartPlotX0) + float64(ev.Time.Sub(tStart))/float64(span)*float64(chartPlotW)
+			if d := math.Abs(imgX - ex); d < bestDist {
+				bestDist = d
+				target = ev.Time
+			}
+		}
+	}
+	m.at = target
+}
+
+func (m *model) handleMouse(msg tea.MouseMsg) {
+	ev := msg.Mouse()
+	cols := max(1, m.width)
+	rows := m.bodyRows()
+	cellW, cellH := m.pic.CellPixelSize()
+
+	switch v := msg.(type) {
+	case tea.MouseWheelMsg:
+		switch v.Button {
+		case tea.MouseWheelUp, tea.MouseWheelLeft:
+			m.at = m.at.Add(-m.wheelStep())
+		case tea.MouseWheelDown, tea.MouseWheelRight:
+			m.at = m.at.Add(m.wheelStep())
+		}
+
+	case tea.MouseClickMsg:
+		if v.Button == tea.MouseRight {
+			m.playing = !m.playing
+			m.lastTick = time.Time{}
+			return
+		}
+		if v.Button != tea.MouseLeft {
+			return
+		}
+		if ev.Y == 0 {
+			m.playing = !m.playing
+			m.lastTick = time.Time{}
+			return
+		}
+		if ev.Y < 1 || ev.Y >= 1+rows {
+			return
+		}
+		if m.graphic {
+			imgX, imgY, ok := demohelp.ContainPoint(cols, rows, cellW, cellH, chartW, chartH, ev.X, ev.Y-1)
+			if !ok {
+				return
+			}
+			// Top-right lunar/datum card cycles datum; bottom caption toggles 24h/72h window.
+			if imgX >= float64(chartW-236) && imgY <= 52 {
+				m.datumIdx = (m.datumIdx + 1) % len(datumCycle)
+				return
+			}
+			if imgY >= float64(chartH-28) {
+				m.toggleWindow()
+				return
+			}
+			if imgX >= float64(chartPlotX0) && imgX <= float64(chartPlotX1) && imgY >= float64(chartPlotY0) && imgY <= float64(chartPlotY1) {
+				m.dragging = true
+				m.dragMoved = false
+				m.dragStartCellX = ev.X
+				m.dragStartImgX = imgX
+				m.dragStartImgY = imgY
+				m.dragStartAt = m.at
+				m.playing = false
+				m.lastTick = time.Time{}
+			}
+		} else {
+			m.dragging = true
+			m.dragMoved = false
+			m.dragStartCellX = ev.X
+			m.dragStartAt = m.at
+			m.playing = false
+			m.lastTick = time.Time{}
+		}
+
+	case tea.MouseMotionMsg:
+		if !m.dragging {
+			return
+		}
+		dxCells := ev.X - m.dragStartCellX
+		if dxCells == 0 && !m.dragMoved {
+			return
+		}
+		m.dragMoved = true
+		span := time.Duration(m.windowHours) * time.Hour
+		if m.graphic {
+			pxPerCell := demohelp.ContainPixelsPerCellX(cols, rows, cellW, cellH, chartW, chartH)
+			dxImg := float64(dxCells) * pxPerCell
+			dt := time.Duration(dxImg / float64(chartPlotW) * float64(span))
+			m.at = m.dragStartAt.Add(-dt)
+		} else {
+			plotCols := float64(max(48, min(92, cols-10)))
+			dt := time.Duration(float64(dxCells) / plotCols * float64(span))
+			m.at = m.dragStartAt.Add(-dt)
+		}
+
+	case tea.MouseReleaseMsg:
+		if !m.dragging {
+			return
+		}
+		wasClick := !m.dragMoved
+		m.dragging = false
+		m.dragMoved = false
+		if wasClick {
+			if m.graphic {
+				m.jumpPlotX(m.dragStartImgX)
+			} else {
+				plotW := max(48, min(92, cols-10))
+				boxW := plotW + 9
+				left := max(0, (cols-boxW)/2) + 8
+				frac := max(0, min(1, float64(m.dragStartCellX-left)/float64(max(1, plotW-1))))
+				span := time.Duration(m.windowHours) * time.Hour
+				m.at = m.dragStartAt.Add(-span/2 + time.Duration(frac*float64(span)))
+			}
+		}
+	}
+}
+
 func (m *model) redraw(now time.Time) tea.Cmd {
 	if !m.graphic {
 		return nil
@@ -135,11 +286,7 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		case "d":
 			m.datumIdx = (m.datumIdx + 1) % len(datumCycle)
 		case "w":
-			if m.windowHours == 24 {
-				m.windowHours = 72
-			} else {
-				m.windowHours = 24
-			}
+			m.toggleWindow()
 		case "n":
 			if st, err := m.station.State(m.at.Add(time.Minute), m.datum()); err == nil && !st.Next.Time.IsZero() {
 				m.at = st.Next.Time
@@ -149,6 +296,9 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.hasDrawn, m.awaiting = false, time.Time{}
 			cmds = append(cmds, m.pic.SetVisible(m.graphic))
 		}
+		cmds = append(cmds, m.redraw(time.Now()))
+	case tea.MouseMsg:
+		m.handleMouse(v)
 		cmds = append(cmds, m.redraw(time.Now()))
 	case tea.WindowSizeMsg:
 		m.width, m.height = v.Width, v.Height
@@ -168,6 +318,7 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case picture.PresentedMsg:
 		if v.Owner == m.pic {
 			m.awaiting = time.Time{}
+			cmds = append(cmds, m.redraw(time.Now()))
 		}
 	case picture.StaleFrameMsg:
 		if v.Owner == m.pic {
@@ -233,7 +384,7 @@ func (m *model) View() tea.View {
 		body = textTideChart(m.station, m.loc, m.at, m.datum(), m.windowHours, m.width, m.bodyRows())
 	}
 	body = lipgloss.Place(max(1, m.width), m.bodyRows(), lipgloss.Center, lipgloss.Center, body)
-	footer := styleDim.Render(fmt.Sprintf("space: play/pause · ,/.: ±30m · [/]: ±1d · n: next tide · d: datum (%s) · w: window (%dh) · g: %s · q: quit",
+	footer := styleDim.Render(fmt.Sprintf("click/drag/wheel: scrub · space: play · n: next tide · d: %s · w: %dh · g: %s · q: quit",
 		m.datum(), m.windowHours, rend))
 
 	clip := lipgloss.NewStyle().MaxWidth(max(1, m.width))
@@ -244,6 +395,7 @@ func (m *model) View() tea.View {
 		clip.Render(footer),
 	}, "\n"))
 	v.AltScreen = true
+	v.MouseMode = tea.MouseModeCellMotion
 	return v
 }
 

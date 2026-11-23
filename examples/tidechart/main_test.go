@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
@@ -17,6 +18,9 @@ import (
 func TestDrawAndModelTransitions(t *testing.T) {
 	m := newModel()
 	m.Update(tea.WindowSizeMsg{Width: 100, Height: 30})
+	if m.View().MouseMode != tea.MouseModeCellMotion {
+		t.Fatalf("expected MouseModeCellMotion, got %v", m.View().MouseMode)
+	}
 
 	img24 := drawTideChart(m.station, m.loc, m.at, tide.MLLW, 24)
 	img72 := drawTideChart(m.station, m.loc, m.at, tide.MSL, 72)
@@ -47,10 +51,30 @@ func TestDrawAndModelTransitions(t *testing.T) {
 		}
 	}
 
-	m.Update(tea.KeyPressMsg{Code: ' ', Text: " "})
-	if !strings.Contains(m.Summary(), "TideChart [PAUSED]:") {
-		t.Fatalf("summary after pause = %q", m.Summary())
+	// Mouse wheel scrubs time by 30m in 24h window.
+	beforeWheel := m.at
+	m.Update(tea.MouseWheelMsg{X: 50, Y: 14, Button: tea.MouseWheelDown})
+	if got := m.at.Sub(beforeWheel); got != 30*time.Minute {
+		t.Fatalf("wheel down delta = %v, want 30m", got)
 	}
+
+	// Dragging across the plot pauses playback and pans timeline smoothly.
+	beforeDrag := m.at
+	m.Update(tea.MouseClickMsg{X: 50, Y: 14, Button: tea.MouseLeft})
+	m.Update(tea.MouseMotionMsg{X: 35, Y: 14, Button: tea.MouseLeft})
+	m.Update(tea.MouseReleaseMsg{X: 35, Y: 14, Button: tea.MouseLeft})
+	if m.playing || !m.at.After(beforeDrag) {
+		t.Fatalf("expected left-drag to pause and advance timeline: playing=%v at=%v (was %v)", m.playing, m.at, beforeDrag)
+	}
+
+	// Clicking without dragging on the left side of the plot jumps earlier.
+	beforeClick := m.at
+	m.Update(tea.MouseClickMsg{X: 25, Y: 14, Button: tea.MouseLeft})
+	m.Update(tea.MouseReleaseMsg{X: 25, Y: 14, Button: tea.MouseLeft})
+	if !m.at.Before(beforeClick) {
+		t.Fatalf("expected left-plot click to jump earlier: got %v, was %v", m.at, beforeClick)
+	}
+
 	m.Update(tea.KeyPressMsg{Code: 'd', Text: "d"})
 	if !strings.Contains(m.Summary(), "datum=MSL") {
 		t.Fatalf("summary after datum cycle = %q", m.Summary())

@@ -9,17 +9,17 @@ const DEMOS = {
   tidechart: {
     title: 'Tide Chart',
     wasm: 'demos/tidechart.wasm',
-    help: 'Stamford Harbor harmonic tide curve, twilight bands, datum switching (MLLW/MSL/MHW/NAVD88), and Kitty/cell rendering.',
+    help: 'Click or drag the tide curve to scrub time, scroll to step hours, click the Moon card to cycle datums, or use the action bar.',
   },
   skydome: {
     title: 'Sky Dome',
     wasm: 'demos/skydome.wasm',
-    help: 'Interactive SKY2000 stereographic planisphere (8,884 stars, B-V colors, Sun/Moon/planets) across four observatories.',
+    help: 'Click any SKY2000 star, planet, Sun, or Moon to inspect it, drag or scroll to rotate the sky in time, or click the observatory card.',
   },
   celnav: {
     title: 'Celestial Nav',
     wasm: 'demos/celnav.wasm',
-    help: 'Coastal sextant workbench combining NOAA tide state, Aries GHA, navigational planets, and optimal 3-star fixes.',
+    help: 'Click any navigational star row for full SHA/GHA/LHA sight reduction, scroll the star table, or click the filter header.',
   },
 };
 

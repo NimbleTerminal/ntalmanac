@@ -8,17 +8,22 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
+	"nimbleterminal.dev/ntalmanac/astro"
 )
 
 func TestSkyDomeNorthAndSouthHemispheres(t *testing.T) {
 	m := newModel()
 	m.Update(tea.WindowSizeMsg{Width: 110, Height: 32})
+	if m.View().MouseMode != tea.MouseModeCellMotion {
+		t.Fatalf("expected MouseModeCellMotion, got %v", m.View().MouseMode)
+	}
 
-	northImg := drawSkyDome(sites[0], m.at, 5.5, 1) // Stamford
-	southImg := drawSkyDome(sites[3], m.at, 5.5, 1) // Sydney
+	northImg := drawSkyDome(sites[0], m.at, 5.5, 1, skySelection{}) // Stamford
+	southImg := drawSkyDome(sites[3], m.at, 5.5, 1, skySelection{}) // Sydney
 	if northImg.Bounds().Dx() != domeW || northImg.Bounds().Dy() != domeH {
 		t.Fatalf("dome bounds = %v, want %dx%d", northImg.Bounds(), domeW, domeH)
 	}
@@ -46,10 +51,31 @@ func TestSkyDomeNorthAndSouthHemispheres(t *testing.T) {
 		}
 	}
 
-	m.Update(tea.KeyPressMsg{Code: ' ', Text: " "})
-	if !strings.Contains(m.Summary(), "SkyDome [PAUSED]:") {
-		t.Fatalf("summary after pause = %q", m.Summary())
+	// Verify planisphere hit-testing finds Vega directly from its projected coordinates.
+	vega, ok := astro.StarByName("Vega")
+	if !ok {
+		t.Fatal("missing Vega in catalog")
 	}
+	vegaPos := astro.StarPosition(vega, m.at, sites[0].Lat, sites[0].Lon)
+	vx, vy := projectAltAz(vegaPos.Altitude, vegaPos.Azimuth, domeCX, domeCY, domeR)
+	hit := hitTestDome(sites[0], m.at, 5.5, vx, vy)
+	if hit.shortLabel() != "Vega" {
+		t.Fatalf("hitTestDome at Vega = %+v, want Vega", hit)
+	}
+
+	// Mouse wheel scrubs 15m; dragging rotates sky and pauses.
+	t0 := m.at
+	m.Update(tea.MouseWheelMsg{X: 30, Y: 14, Button: tea.MouseWheelDown})
+	if m.at.Sub(t0) != 15*time.Minute {
+		t.Fatalf("wheel down delta = %v, want 15m", m.at.Sub(t0))
+	}
+	m.Update(tea.MouseClickMsg{X: 28, Y: 14, Button: tea.MouseLeft})
+	m.Update(tea.MouseMotionMsg{X: 38, Y: 14, Button: tea.MouseLeft})
+	m.Update(tea.MouseReleaseMsg{X: 38, Y: 14, Button: tea.MouseLeft})
+	if m.playing || !m.at.After(t0.Add(15*time.Minute)) {
+		t.Fatalf("expected drag to pause and advance sky time: playing=%v at=%v", m.playing, m.at)
+	}
+
 	m.Update(tea.KeyPressMsg{Code: 'p', Text: "p"})
 	if !strings.Contains(m.Summary(), "site=Greenwich") {
 		t.Fatalf("summary after place cycle = %q", m.Summary())

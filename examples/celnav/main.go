@@ -38,13 +38,14 @@ type navSight struct {
 }
 
 type model struct {
-	station   *tide.Station
-	loc       *time.Location
-	at        time.Time
-	playing   bool
-	lastTick  time.Time
-	filterIdx int
-	scroll    int
+	station      *tide.Station
+	loc          *time.Location
+	at           time.Time
+	playing      bool
+	lastTick     time.Time
+	filterIdx    int
+	scroll       int
+	selectedStar string
 
 	width, height int
 }
@@ -54,6 +55,7 @@ var (
 	stCyan   = lipgloss.NewStyle().Foreground(lipgloss.Color("#4dd8f0")).Bold(true)
 	stGold   = lipgloss.NewStyle().Foreground(lipgloss.Color("#ffd166")).Bold(true)
 	stGreen  = lipgloss.NewStyle().Foreground(lipgloss.Color("#8de3b6"))
+	stSelect = lipgloss.NewStyle().Foreground(lipgloss.Color("#ffd166")).Bold(true)
 	stMuted  = lipgloss.NewStyle().Foreground(lipgloss.Color("#8b9bb0"))
 	stBorder = lipgloss.NewStyle().Border(lipgloss.RoundedBorder()).BorderForeground(lipgloss.Color("#303c4e")).Padding(0, 1)
 )
@@ -64,7 +66,6 @@ func newModel() *model {
 		loc = time.UTC
 	}
 	st := tide.Stamford()
-	// Start at evening civil dusk on 2026-06-12 — prime nautical star-sight twilight!
 	day := time.Date(2026, 6, 12, 12, 0, 0, 0, loc)
 	ev := astro.SunEvents(day, loc, st.Lat, st.Lon)
 	start := ev.CivilDusk
@@ -128,9 +129,9 @@ func bestThreeStarFix(sights []navSight) [3]navSight {
 	return best
 }
 
-func (m *model) computeSights() (filtered []navSight, triad [3]navSight) {
+func (m *model) computeSights() (filtered []navSight, triad [3]navSight, all []navSight) {
 	allNav := astro.NavigationalStars()
-	all := make([]navSight, 0, len(allNav))
+	all = make([]navSight, 0, len(allNav))
 	frame := astro.NewStarFrame(m.at, m.station.Lat, m.station.Lon)
 	for _, s := range allNav {
 		_, dec, gha := astro.StarEquatorial(s, m.at)
@@ -156,7 +157,78 @@ func (m *model) computeSights() (filtered []navSight, triad [3]navSight) {
 	if m.filterIdx != 2 {
 		sort.Slice(filtered, func(i, j int) bool { return filtered[i].star.Vmag < filtered[j].star.Vmag })
 	}
-	return filtered, triad
+	return filtered, triad, all
+}
+
+// starHeaderRow returns the 0-based terminal line index of the USNO Navigational Stars header.
+// Layout above it: 1 header + 4 rounded-border almanac lines + 5 planet lines + 1 triad line = row 11.
+const starHeaderRow = 11
+
+func (m *model) handleMouse(msg tea.MouseMsg) {
+	ev := msg.Mouse()
+	sights, _, _ := m.computeSights()
+	maxStarRows := max(4, m.height-18)
+
+	switch v := msg.(type) {
+	case tea.MouseWheelMsg:
+		switch v.Button {
+		case tea.MouseWheelUp:
+			if v.Mod&tea.ModShift != 0 {
+				m.at = m.at.Add(-10 * time.Minute)
+			} else if m.scroll > 0 {
+				m.scroll = max(0, m.scroll-2)
+			}
+		case tea.MouseWheelDown:
+			if v.Mod&tea.ModShift != 0 {
+				m.at = m.at.Add(10 * time.Minute)
+			} else {
+				m.scroll = min(max(0, len(sights)-maxStarRows), m.scroll+2)
+			}
+		case tea.MouseWheelLeft:
+			m.at = m.at.Add(-10 * time.Minute)
+		case tea.MouseWheelRight:
+			m.at = m.at.Add(10 * time.Minute)
+		}
+
+	case tea.MouseClickMsg:
+		if v.Button == tea.MouseRight || (v.Button == tea.MouseLeft && ev.Y == 0) {
+			m.playing = !m.playing
+			m.lastTick = time.Time{}
+			return
+		}
+		if v.Button != tea.MouseLeft {
+			return
+		}
+		// Clicking the twilight box (rows 1..4) jumps to evening civil dusk.
+		if ev.Y >= 1 && ev.Y <= 4 {
+			sunEv := astro.SunEvents(m.at, m.loc, m.station.Lat, m.station.Lon)
+			if !sunEv.CivilDusk.IsZero() {
+				m.at = sunEv.CivilDusk
+				m.playing = false
+				m.lastTick = time.Time{}
+			}
+			return
+		}
+		// Clicking the navigational stars header cycles the filter.
+		if ev.Y == starHeaderRow {
+			m.filterIdx = (m.filterIdx + 1) % len(filterNames)
+			m.scroll = 0
+			return
+		}
+		// Clicking a star row selects/deselects that sight.
+		rowOffset := ev.Y - (starHeaderRow + 1)
+		if rowOffset >= 0 && rowOffset < maxStarRows {
+			idx := m.scroll + rowOffset
+			if idx >= 0 && idx < len(sights) {
+				name := sights[idx].star.Name
+				if m.selectedStar == name {
+					m.selectedStar = ""
+				} else {
+					m.selectedStar = name
+				}
+			}
+		}
+	}
 }
 
 func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
@@ -169,6 +241,8 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		case " ", "space":
 			m.playing = !m.playing
 			m.lastTick = time.Time{}
+		case "esc", "escape":
+			m.selectedStar = ""
 		case ".":
 			m.at = m.at.Add(10 * time.Minute)
 		case ",":
@@ -192,6 +266,8 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				m.scroll--
 			}
 		}
+	case tea.MouseMsg:
+		m.handleMouse(v)
 	case tea.WindowSizeMsg:
 		m.width, m.height = v.Width, v.Height
 	case tickMsg:
@@ -230,7 +306,11 @@ func (m *model) Summary() string {
 		mode = "PAUSED"
 	}
 	sun := astro.Sun(m.at, m.station.Lat, m.station.Lon)
-	return fmt.Sprintf("CelNav [%s]: filter=%s sun=%+.1fdeg", mode, filterNames[m.filterIdx], sun.Altitude)
+	base := fmt.Sprintf("CelNav [%s]: filter=%s sun=%+.1fdeg", mode, filterNames[m.filterIdx], sun.Altitude)
+	if m.selectedStar != "" {
+		return base + " sel=" + m.selectedStar
+	}
+	return base
 }
 
 func (m *model) View() tea.View {
@@ -270,12 +350,11 @@ func (m *model) View() tea.View {
 		stGold.Render(horizonQuality), sun.Altitude, sun.Azimuth, moon.Altitude, moon.Azimuth, phase.Name, phase.Illumination*100,
 	)
 
-	// Navigational planets block.
 	var pLines []string
 	pLines = append(pLines, stGold.Render("Body       GHA       Dec        Hc (Alt)   Zn (Az)    Vmag   Status"))
 	for _, p := range astro.Planets(m.at, m.station.Lat, m.station.Lon) {
 		if p.Name == astro.Mercury {
-			continue // Nautical Almanac tracks Venus, Mars, Jupiter, Saturn
+			continue
 		}
 		state := "below"
 		if p.Altitude >= 10 {
@@ -287,7 +366,7 @@ func (m *model) View() tea.View {
 			p.Name, p.GHA, p.Dec, p.Altitude, p.Azimuth, p.Vmag, state))
 	}
 
-	sights, triad := m.computeSights()
+	sights, triad, allSights := m.computeSights()
 	var fixLine string
 	if triad[0].star.Name != "" {
 		fixLine = stGreen.Render(fmt.Sprintf("Recommended 3-Star Fix Triad:  1) %s (Hc %.1f° Zn %.0f°)   2) %s (Hc %.1f° Zn %.0f°)   3) %s (Hc %.1f° Zn %.0f°)",
@@ -298,12 +377,12 @@ func (m *model) View() tea.View {
 		fixLine = stMuted.Render("Recommended 3-Star Fix Triad: fewer than 3 navigational stars in 15°–65° band")
 	}
 
-	maxStarRows := max(4, m.height-17)
+	maxStarRows := max(4, m.height-18)
 	if m.scroll > max(0, len(sights)-maxStarRows) {
 		m.scroll = max(0, len(sights)-maxStarRows)
 	}
 	var sLines []string
-	sLines = append(sLines, stCyan.Render(fmt.Sprintf("USNO Navigational Stars [filter: %s, %d shown]   #    Name              GHA       Dec        Hc (Alt)   Zn (Az)    Vmag",
+	sLines = append(sLines, stCyan.Render(fmt.Sprintf("USNO Navigational Stars [filter: %s, %d shown — click to cycle]   #    Name              GHA       Dec        Hc (Alt)   Zn (Az)    Vmag",
 		filterNames[m.filterIdx], len(sights))))
 	for i := m.scroll; i < len(sights) && i < m.scroll+maxStarRows; i++ {
 		ns := sights[i]
@@ -311,11 +390,30 @@ func (m *model) View() tea.View {
 		if ns.star.NavNumber == 0 {
 			num = "Pol"
 		}
-		sLines = append(sLines, fmt.Sprintf("  %-4s %-16s  %6.2f°   %+6.2f°    %+6.2f°    %6.2f°   %+5.2f",
-			num, ns.star.Name, ns.gha, ns.dec, ns.pos.Altitude, ns.pos.Azimuth, ns.star.Vmag))
+		prefix := "  "
+		if ns.star.Name == m.selectedStar {
+			prefix = "▸ "
+		}
+		row := fmt.Sprintf("%s%-4s %-16s  %6.2f°   %+6.2f°    %+6.2f°    %6.2f°   %+5.2f",
+			prefix, num, ns.star.Name, ns.gha, ns.dec, ns.pos.Altitude, ns.pos.Azimuth, ns.star.Vmag)
+		if ns.star.Name == m.selectedStar {
+			row = stSelect.Render(row)
+		}
+		sLines = append(sLines, row)
 	}
 
-	footer := stMuted.Render("space: play/pause · ,/.: ±10m · [/]: ±1h · t: jump to civil dusk · f: filter stars · j/k: scroll · q: quit")
+	detailLine := stMuted.Render("click row: sight reduction · wheel: scroll (shift+wheel: ±10m) · space: play · t: dusk · f: filter · q: quit")
+	if m.selectedStar != "" {
+		for _, ns := range allSights {
+			if ns.star.Name == m.selectedStar {
+				sha := math.Mod(ns.gha-gast+360, 360)
+				lha := math.Mod(ns.gha+m.station.Lon+360, 360)
+				detailLine = stSelect.Render(fmt.Sprintf("Sight %s (HR %d): SHA %.2f° · GHA %.2f° · LHA %.2f° · Dec %+.2f° · Hc %+.2f° · Zn %.2f° · B-V %+.2f",
+					ns.star.Name, ns.star.HR, sha, ns.gha, lha, ns.dec, ns.pos.Altitude, ns.pos.Azimuth, ns.star.BV))
+				break
+			}
+		}
+	}
 
 	clip := lipgloss.NewStyle().MaxWidth(w)
 	content := strings.Join([]string{
@@ -324,11 +422,12 @@ func (m *model) View() tea.View {
 		strings.Join(pLines, "\n"),
 		clip.Render(fixLine),
 		strings.Join(sLines, "\n"),
-		clip.Render(footer),
+		clip.Render(detailLine),
 	}, "\n")
 
 	v := tea.NewView(content)
 	v.AltScreen = true
+	v.MouseMode = tea.MouseModeCellMotion
 	return v
 }
 
