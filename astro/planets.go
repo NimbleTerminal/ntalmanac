@@ -86,6 +86,7 @@ const (
 // heliocentricJ2000Ecl returns a planet's J2000 heliocentric ecliptic coordinates (AU) at T
 // Julian centuries from J2000.0 (TT).
 func heliocentricJ2000Ecl(k keplerian, T float64) (x, y, z, r float64) {
+	T = math.Max(-100, math.Min(100, T))
 	a := float64(k.da*T) + k.a
 	e := float64(k.de*T) + k.e
 	inc := float64(k.dInc*T) + k.inc

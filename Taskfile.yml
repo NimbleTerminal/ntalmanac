@@ -8,10 +8,9 @@ env:
 
 tasks:
   default:
-    desc: 'Run tests and build'
+    desc: 'Run the full CI gate'
     cmds:
-      - task: test
-      - task: build
+      - task: ci
 
   list:
     desc: 'List available tasks'
@@ -37,21 +36,28 @@ tasks:
       - go mod tidy -diff
 
   vet:
-    desc: 'Run go vet'
+    desc: 'Vet for the host and every supported target'
     cmds:
       - go vet -mod=readonly ./...
+      - task: cross
+
+  cross:
+    desc: 'Vet across darwin, linux, windows, and js/wasm without cgo'
+    cmds:
+      - for: ['darwin/arm64', 'darwin/amd64', 'linux/amd64', 'linux/arm64', 'windows/amd64', 'js/wasm']
+        cmd: GOOS={{splitList "/" .ITEM | first}} GOARCH={{splitList "/" .ITEM | last}} go vet -mod=readonly ./...
 
   test:
-    desc: 'Run tests'
+    desc: 'Run tests (including fuzz seed corpora)'
     cmds:
-      - go test -mod=readonly ./...
+      - go test -mod=readonly -count=1 ./...
 
   test-race:
     desc: 'Run tests with the race detector'
     env:
       CGO_ENABLED: '1'
     cmds:
-      - go test -mod=readonly -race ./...
+      - go test -mod=readonly -race -count=1 ./...
 
   wasm:
     desc: 'Build for js/wasm (zero-dependency, no-CGO gate)'
@@ -63,8 +69,47 @@ tasks:
     cmds:
       - go build -mod=readonly ./...
 
+  ###############################################################################
+  # Fuzzing. Targets are FuzzXxx functions in fuzz_test.go files; go test runs
+  # their seed corpora. The NimbleTerminal fuzzing fleet (fuzz.nimbleterminal.com,
+  # run by ntfuzz) discovers them from the repository and fuzzes them
+  # continuously; fuzz-smoke runs them the same way briefly locally and in CI.
+
+  fuzz-smoke:
+    desc: 'Run every fuzz target for FUZZTIME (default 5s) as the fleet does: one process on one CPU'
+    vars:
+      FUZZTIME: '{{.FUZZTIME | default "5s"}}'
+    cmds:
+      - |
+        set -eu
+        failed=0
+        dirs=$(grep -rl --include='*_test.go' --exclude-dir=.task '^func Fuzz' . | sed 's|/[^/]*$||' | sort -u)
+        for dir in $dirs; do
+          for target in $(go test -mod=readonly -list '^Fuzz' "$dir" | grep '^Fuzz'); do
+            echo "== $dir $target"
+            GOMAXPROCS=1 go test -mod=readonly -parallel=1 -run='^$' -fuzz="^${target}\$" -fuzztime={{.FUZZTIME}} "$dir" || failed=1
+          done
+        done
+        exit $failed
+
+  fuzz:
+    desc: 'Fuzz one target harder, on every CPU (TARGET=FuzzParseNOAA FUZZTIME=5m)'
+    requires:
+      vars: [TARGET]
+    vars:
+      FUZZTIME: '{{.FUZZTIME | default "5m"}}'
+    cmds:
+      - |
+        set -eu
+        set -- $(grep -rl --include='*_test.go' --exclude-dir=.task '^func {{.TARGET}}(' . | sed 's|/[^/]*$||' | sort -u)
+        if [ $# -ne 1 ]; then
+          echo "expected one package to define {{.TARGET}}, found: $*" >&2
+          exit 1
+        fi
+        go test -mod=readonly -run='^$' -fuzz='^{{.TARGET}}$' -fuzztime={{.FUZZTIME}} "$1"
+
   ci:
-    desc: 'Full portable CI gate'
+    desc: 'Everything that must pass before a commit'
     cmds:
       - task: fmt-check
       - task: go-tidy-check

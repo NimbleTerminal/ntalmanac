@@ -11,6 +11,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"regexp"
 	"sort"
 	"strconv"
@@ -157,8 +158,11 @@ func ParseNOAA(harcon, datums []byte) (*Station, error) {
 		if _, ok := nodalTable[c.Name]; !ok {
 			unknown = append(unknown, strconv.Quote(c.Name))
 		}
-		if !(c.Speed > 0) {
-			return nil, fmt.Errorf("tide: constituent %q has non-positive speed %v", c.Name, c.Speed)
+		if !(c.Speed > 0 && c.Speed <= 1000) {
+			return nil, fmt.Errorf("tide: constituent %q has out-of-range speed %v", c.Name, c.Speed)
+		}
+		if !(math.Abs(c.Amplitude) <= 100) || !(math.Abs(c.PhaseGMT) <= 36000) {
+			return nil, fmt.Errorf("tide: constituent %q has out-of-range amplitude %v or phase %v", c.Name, c.Amplitude, c.PhaseGMT)
 		}
 		s.Constituents = append(s.Constituents, Constituent{
 			Name: c.Name, Amplitude: c.Amplitude, Phase: c.PhaseGMT, Speed: c.Speed,
@@ -177,12 +181,21 @@ func ParseNOAA(harcon, datums []byte) (*Station, error) {
 			}
 			continue // unavailable; DatumOffset names it if asked for
 		}
+		if !(math.Abs(*v.Value) <= 10000) {
+			return nil, fmt.Errorf("tide: datum %q has out-of-range value %v", v.Name, *v.Value)
+		}
 		s.Datums[v.Name] = *v.Value
 	}
 	if d.LAT != nil {
+		if !(math.Abs(*d.LAT) <= 10000) {
+			return nil, fmt.Errorf("tide: datum %q has out-of-range value %v", LAT, *d.LAT)
+		}
 		s.Datums[LAT] = *d.LAT
 	}
 	if d.HAT != nil {
+		if !(math.Abs(*d.HAT) <= 10000) {
+			return nil, fmt.Errorf("tide: datum %q has out-of-range value %v", HAT, *d.HAT)
+		}
 		s.Datums[HAT] = *d.HAT
 	}
 	if _, ok := s.Datums["MSL"]; !ok {

@@ -82,7 +82,8 @@ const d2r, r2d = math.Pi / 180, 180 / math.Pi
 // by under 0.01°.
 func astroAt(t time.Time) *astro {
 	t = t.UTC()
-	c := t.Sub(j2000).Hours() / hoursPerCentury
+	hoursFromJ2000 := float64(t.Unix()-j2000.Unix())/3600 + float64(t.Nanosecond())/3.6e12
+	c := math.Max(-50, math.Min(50, hoursFromJ2000/hoursPerCentury))
 	hour := float64(t.Hour()) + float64(t.Minute())/60 + float64(t.Second())/3600 + float64(t.Nanosecond())/3.6e12
 	a := &astro{
 		s:     mod360(poly(polyS[:], c)),
@@ -99,7 +100,7 @@ func astroAt(t time.Time) *astro {
 	n, i, w := a.n*d2r, a.i*d2r, a.omega*d2r
 	// Schureman eq. 191-193 (I) and the Napier analogies for ν and ξ.
 	cosI := float64(math.Cos(i)*math.Cos(w)) - math.Sin(i)*math.Sin(w)*math.Cos(n)
-	I := math.Acos(cosI)
+	I := math.Acos(math.Max(-1, math.Min(1, cosI)))
 	e1 := math.Atan(math.Cos(0.5*(w-i))/math.Cos(0.5*(w+i))*math.Tan(0.5*n)) - 0.5*n
 	e2 := math.Atan(math.Sin(0.5*(w-i))/math.Sin(0.5*(w+i))*math.Tan(0.5*n)) - 0.5*n
 	nu := e1 - e2
@@ -356,7 +357,9 @@ func yearConstants(year int) *yearTable {
 	if prev, ok := yearCache[year]; ok {
 		return prev // another goroutine got there first
 	}
-	yearCache[year] = yt
+	if len(yearCache) < 1024 {
+		yearCache[year] = yt
+	}
 	return yt
 }
 

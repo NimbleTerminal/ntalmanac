@@ -19,4 +19,4 @@
 
 ## Verification
 
-Run `task ci` before finishing changes: formatting, module tidiness, `go vet`, tests, the js/wasm build and the normal build.
+Run `task ci` before finishing changes: formatting, module tidiness, cross-platform `go vet`, tests (including fuzz seed corpora), the `js/wasm` build, and the normal build. Run `task test-race` for race-detector checks and `task fuzz-smoke` (`FUZZTIME=5s`) to exercise every `FuzzXxx` target in `fuzz_test.go` the way `ntfuzz` runs them in the fleet.

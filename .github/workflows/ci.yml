@@ -1,3 +1,4 @@
+# ntalmanac - Copyright (c) 2026 Neomantra Corp.
 name: CI
 
 on:
@@ -26,3 +27,9 @@ jobs:
         uses: go-task/setup-task@v2
       - name: Check, test, and build
         run: task ci
+      - name: Run race detector tests
+        if: matrix.os == 'ubuntu-latest'
+        run: task test-race
+      - name: Fuzz briefly
+        if: matrix.os == 'ubuntu-latest'
+        run: task fuzz-smoke
