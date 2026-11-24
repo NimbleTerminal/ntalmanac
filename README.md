@@ -3,34 +3,41 @@
 <p>
     <a href="https://github.com/NimbleTerminal/ntalmanac/tags"><img src="https://img.shields.io/github/tag/NimbleTerminal/ntalmanac.svg" alt="Latest Release"></a>
     <a href="https://pkg.go.dev/nimbleterminal.dev/ntalmanac"><img src="https://pkg.go.dev/badge/nimbleterminal.dev/ntalmanac.svg" alt="Go Reference"></a>
-    <a href="https://github.com/NimbleTerminal/ntalmanac/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/NimbleTerminal/ntalmanac/ci.yml?label=CI" alt="CI"></a>
+    <a href="https://github.com/NimbleTerminal/ntalmanac/actions/workflows/ci.yml"><img src="https://github.com/NimbleTerminal/ntalmanac/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
     <a href="https://nimbleterminal.github.io/ntalmanac/"><img src="https://img.shields.io/badge/demo-WebAssembly-4dd8f0.svg" alt="Live Demo"></a>
     <a href="./LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue.svg" alt="License: MIT"></a>
     <a href="./CODE_OF_CONDUCT.md"><img src="https://img.shields.io/badge/Contributor%20Covenant-2.1-4baaaa.svg" alt="Code Of Conduct"></a>
 </p>
+
+Predict the tide at a NOAA station and see which celestial bodies are above the horizon at the same instant. `ntalmanac` includes Stamford Harbor tide data, positions for the Sun, Moon and five naked-eye planets, and 8,884 stars from NASA Goddard’s SKY2000 catalog. The library runs offline on native Go and WebAssembly using only the standard library.
+
+[Try the browser demos](https://nimbleterminal.github.io/ntalmanac/) · [Example programs](./examples) · [Tide API](https://pkg.go.dev/nimbleterminal.dev/ntalmanac/tide) · [Astro API](https://pkg.go.dev/nimbleterminal.dev/ntalmanac/astro)
 
 <p>
     <a href="https://nimbleterminal.github.io/ntalmanac/?demo=tidechart"><img src="docs/images/tidechart.png" width="49%" alt="Stamford Harbor Tide & Twilight Chart Demo"></a>
     <a href="https://nimbleterminal.github.io/ntalmanac/?demo=skydome"><img src="docs/images/skydome.png" width="49%" alt="SKY2000 Planisphere Demo"></a>
 </p>
 
-`ntalmanac` (`nimbleterminal.dev/ntalmanac`) is a self-contained, pure-Go offline nautical and celestial almanac: harmonic tide prediction from NOAA CO-OPS constituents (`tide`), Sun/Moon/planet/star positions and rise/set/twilight events (`astro`), an embedded 8,884-star naked-eye catalog from NASA Goddard's `SKY2000` Master Catalog v5, and a command-line daily almanac tool (`cmd/ntalmanac`).
-
-It uses the **Go standard library only**, needs **no CGO** (`CGO_ENABLED=0`), makes no network calls, never reads the wall clock in library code, and builds cleanly across native (`darwin`, `linux`, `windows`) and browser (`js/wasm`) targets.
-
 > **Not for navigation.** These are predictions from published harmonic and low-precision astronomical models. They ignore weather, storm surge, river flow, and local datum changes, and they carry no guarantee. Use official NOAA tide tables, charts, and USNO almanacs for any decision that matters.
 
-## Quickstart
+## Installation
+
+The library and CLI require Go 1.22 or newer and build with `CGO_ENABLED=0`.
 
 ```sh
 go get nimbleterminal.dev/ntalmanac@latest
 ```
+
+## Quickstart
+
+At Stamford Harbor, look up the next high or low water and the Sun’s altitude at the observation time.
 
 ```go
 package main
 
 import (
 	"fmt"
+	"log"
 	"time"
 
 	"nimbleterminal.dev/ntalmanac/astro"
@@ -41,27 +48,13 @@ func main() {
 	st := tide.Stamford()
 	t := time.Date(2026, 6, 12, 19, 27, 0, 0, time.UTC)
 
-	h, _ := st.Height(t, "MLLW") // meters above MLLW
-	s, _ := st.State(t, "MLLW")  // height, rate, rising?, previous and next extreme
-	fmt.Printf("%.2f m, rising=%v, next %s at %s\n", h, s.Rising, s.Next.Kind, s.Next.Time)
-
-	// Highs and lows in [from, to), UTC, in time order.
-	events, _ := st.Extremes(t, t.Add(24*time.Hour), "MLLW")
-	for _, e := range events {
-		fmt.Println(e.Time, e.Kind, e.Height)
+	state, err := st.State(t, tide.MLLW)
+	if err != nil {
+		log.Fatal(err)
 	}
-
-	// Sun, Moon, naked-eye planets, and SKY2000 stars at the same location.
-	sun := astro.Sun(t, st.Lat, st.Lon) // Altitude, Azimuth (degrees, azimuth clockwise from north)
-	moon := astro.Moon(t, st.Lat, st.Lon)
-	phase := astro.MoonPhase(t) // Name, Illumination, Waxing, AgeDays
-	venus, _ := astro.Planet(astro.Venus, t, st.Lat, st.Lon)
-	polaris, _ := astro.StarByName("Polaris")
-	polarisPos := astro.StarPosition(polaris, t, st.Lat, st.Lon)
-
-	loc, _ := time.LoadLocation("America/New_York")
-	day := astro.SunEvents(t, loc, st.Lat, st.Lon) // Rise, Set, civil/nautical/astronomical twilight
-	fmt.Println(sun, moon, phase.Name, venus.Position, polarisPos, day.Rise, day.HasRise)
+	sun := astro.Sun(t, st.Lat, st.Lon)
+	fmt.Printf("%.2f m above MLLW, next %s at %s, Sun altitude %.1f°\n",
+		state.Height, state.Next.Kind, state.Next.Time.Format(time.RFC3339), sun.Altitude)
 }
 ```
 
@@ -97,7 +90,7 @@ All times returned by the library are UTC `time.Time`. Heights are meters. Datum
 
 ### Loading other NOAA stations
 
-Stamford Harbor, CT (`8469198`) ships embedded via `tide.Stamford()`. Any other NOAA harmonic station loads offline from its two public CO-OPS metadata JSON payloads (`units=metric`):
+Stamford Harbor, CT (`8469198`) ships embedded via `tide.Stamford()`. For another harmonic station, save its two metric CO-OPS metadata payloads. Both must describe the same station, and each constituent must have an entry in the library’s nodal table.
 
 ```
 https://api.tidesandcurrents.noaa.gov/mdapi/prod/webapi/stations/{id}/harcon.json?units=metric
@@ -106,14 +99,18 @@ https://api.tidesandcurrents.noaa.gov/mdapi/prod/webapi/stations/{id}/datums.jso
 
 ```go
 st, err := tide.ParseNOAA(harconJSON, datumsJSON)
-st.Lat, st.Lon = 41.0386, -73.5409 // harcon payloads omit coordinates; set them if using astro
+if err != nil {
+	return err
+}
+// Use the coordinates from this station’s metadata when calling astro.
+st.Lat, st.Lon = latitude, longitude
 ```
 
 ## Celestial Almanac (`ntalmanac/astro`)
 
 - **Sun, Moon & Twilight**: `Sun`, `Moon`, `MoonPhase`, `SunEvents`, and `MoonEvents` report apparent topocentric positions and daily events. On polar or boundary days when a body does not rise or set, `HasRise` or `HasSet` is `false` with a zero `time.Time`.
 - **Naked-Eye Planets**: `Planets(t, lat, lon)` and `Planet(name, t, lat, lon)` compute `Mercury`, `Venus`, `Mars`, `Jupiter`, and `Saturn` using NASA JPL Keplerian elements with light-time iteration, annual aberration, precession, nutation, refraction, and phase-angle visual magnitudes.
-- **SKY2000 Star Catalog & Bulk Skybox Projection**: `Stars(6.5)` returns up to all 8,884 naked-eye stars sorted brightest-first; `NavigationalStars()` returns the 58 USNO celestial-navigation stars (`#1 Alpheratz` through `#57 Markab`, plus `Polaris`). To render a real-time 3D starfield without per-star trigonometry or heap allocations, build one `StarFrame` per frame:
+- **SKY2000 Star Catalog & Bulk Skybox Projection**: `Stars(6.5)` returns up to all 8,884 naked-eye stars sorted brightest-first; `NavigationalStars()` returns the 58 USNO celestial-navigation stars (`#1 Alpheratz` through `#57 Markab`, plus `Polaris`). Build one `StarFrame` per observer and instant to project the catalog without heap allocations after initialization.
 
 ```go
 frame := astro.NewStarFrame(t, lat, lon)
@@ -154,6 +151,7 @@ Stamford Harbor (8469198) · 2026-06-12 (Fri) · heights m above MLLW
     ★ Arcturus        alt +66.0°  az 206.8°  V +0.16
     ★ Altair          alt +19.0°  az  94.6°  V +0.93
     ★ Spica           alt +33.3°  az 208.2°  V +1.06
+    …
 ```
 
 All times print in `America/New_York`, rounded to the minute (an event in the last 30 seconds of a day prints as `24:00`). The moon phase line shows the phase at local noon; an absent event prints as `—`.
@@ -180,7 +178,7 @@ Limit: two tidal extremes less than about a minute apart (a sub-millimeter rippl
 
 ## Open Collaboration
 
-Run `task ci` before submitting changes. It checks Go formatting and module tidiness, vets across six targets (`darwin`, `linux`, `windows`, and `js/wasm`), runs the test suite (including fuzz seed corpora), and verifies `js/wasm` and native builds. Requires Go 1.22+ and [Task](https://taskfile.dev).
+Run `task ci` before submitting changes. It checks Go formatting and module tidiness, vets across six targets (`darwin`, `linux`, `windows`, and `js/wasm`), runs the test suite (including fuzz seed corpora), and verifies `js/wasm` and native builds. The examples module requires Go 1.26.8 or newer. To run the full check, use the development toolchain pinned in [go.mod](./go.mod) and [Task](https://taskfile.dev).
 
 Fuzz targets (`FuzzXxx` functions in `fuzz_test.go` files across `tide`, `astro`, and `cmd/ntalmanac`) cover NOAA JSON parsing, tide prediction invariants, celestial/planetary/star reductions, and CLI flag handling. `go test` runs their seed corpora. `task fuzz-smoke` runs every target briefly the way the NimbleTerminal fuzzing fleet at [fuzz.nimbleterminal.com](https://fuzz.nimbleterminal.com) (`ntfuzz`) does, one process on one CPU; `task fuzz TARGET=FuzzParseNOAA FUZZTIME=5m` works one target harder. Commit any crash reproducer under `testdata/fuzz/` alongside its fix so it stays a regression test.
 
@@ -209,4 +207,4 @@ Contributions and feedback are welcome. Please adhere to our [Code of Conduct](.
 [MIT License](./LICENSE) — Copyright (c) 2026 [Neomantra Corp](https://www.neomantra.com).
 
 ----
-Made with :heart: and :fire: by the team behind [Nimble.Markets](https://nimble.markets).
+Made with :heart: and :fire: by the team behind [Nimble Terminal](https://nimbleterminal.dev).
