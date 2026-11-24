@@ -40,11 +40,33 @@ const (
 // together than this (a body grazing the horizon) can be missed.
 const scanStep = 10 * time.Minute
 
-// localDay returns the bounds [start, end) of the calendar day of day in loc. The day is 23 or
-// 25 hours long across a daylight-saving change.
+// dayStart returns the first instant of the civil date, or the transition to
+// the following date if the entire date was skipped.
+func dayStart(y int, m time.Month, d int, loc *time.Location) time.Time {
+	// Approach midnight using the offset before the date change. This selects
+	// the first occurrence when a backward transition repeats midnight.
+	midnight := time.Date(y, m, d, 0, 0, 0, 0, time.UTC)
+	_, before := time.Date(y, m, d, 0, 0, 0, 0, loc).Add(-48 * time.Hour).Zone()
+	candidate := midnight.Add(-time.Duration(before) * time.Second).In(loc)
+	_, offset := candidate.Zone()
+	if offset == before {
+		return candidate
+	}
+
+	// A transition intervened. Use midnight in the new offset if it exists,
+	// or the transition instant if the clock jumped over midnight.
+	transition, _ := candidate.ZoneBounds()
+	midnight = candidate.Add(time.Duration(before-offset) * time.Second)
+	if midnight.Before(transition) {
+		return transition
+	}
+	return midnight
+}
+
+// localDay returns the bounds [start, end) of the calendar day of day in loc.
 func localDay(day time.Time, loc *time.Location) (start, end time.Time) {
 	y, m, d := day.In(loc).Date()
-	return time.Date(y, m, d, 0, 0, 0, 0, loc), time.Date(y, m, d+1, 0, 0, 0, 0, loc)
+	return dayStart(y, m, d, loc), dayStart(y, m, d+1, loc)
 }
 
 // sample is f evaluated on [start, end] every scanStep (the last sample is exactly end).

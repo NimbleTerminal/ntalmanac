@@ -234,6 +234,47 @@ func TestSunEventsReference(t *testing.T) {
 }
 
 // The local calendar day of `day` in loc decides the result, whatever instant or zone `day` carries.
+func TestLocalDayAtMidnightTransition(t *testing.T) {
+	for _, tc := range []struct {
+		zone, date, startUTC, endUTC string
+	}{
+		{"America/Santiago", "2017-08-12", "2017-08-12T04:00:00Z", "2017-08-13T04:00:00Z"},
+		{"America/Santiago", "2017-08-13", "2017-08-13T04:00:00Z", "2017-08-14T03:00:00Z"},
+		{"America/Havana", "2020-11-01", "2020-11-01T04:00:00Z", "2020-11-02T05:00:00Z"},
+		{"Pacific/Apia", "2011-12-29", "2011-12-29T10:00:00Z", "2011-12-30T10:00:00Z"},
+	} {
+		loc, err := time.LoadLocation(tc.zone)
+		if err != nil {
+			t.Fatal(err)
+		}
+		day, err := time.ParseInLocation("2006-01-02 15:04", tc.date+" 12:00", loc)
+		if err != nil {
+			t.Fatal(err)
+		}
+		start, end := localDay(day, loc)
+		if start.UTC().Format(time.RFC3339) != tc.startUTC || end.UTC().Format(time.RFC3339) != tc.endUTC {
+			t.Errorf("%s %s: got [%s, %s), want [%s, %s)", tc.zone, tc.date, start.UTC(), end.UTC(), tc.startUTC, tc.endUTC)
+		}
+	}
+}
+
+func TestMoonriseAcrossSkippedMidnight(t *testing.T) {
+	loc, err := time.LoadLocation("America/Santiago")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The Moon rose at about 23:13 on August 12, before the jump to 01:00.
+	day := time.Date(2017, 8, 12, 12, 0, 0, 0, loc)
+	prev := MoonEvents(day, loc, -33.45, -70.67)
+	next := MoonEvents(day.AddDate(0, 0, 1), loc, -33.45, -70.67)
+	if !prev.HasRise || prev.Rise.In(loc).Hour() != 23 || prev.Rise.In(loc).Day() != 12 {
+		t.Errorf("August 12 moonrise = %v", prev.Rise.In(loc))
+	}
+	if next.HasRise && next.Rise.In(loc).Day() != 13 {
+		t.Errorf("August 13 moonrise = %v", next.Rise.In(loc))
+	}
+}
+
 func TestSunEventsDaySelection(t *testing.T) {
 	ny := newYork(t)
 	for _, date := range []string{"2026-03-08", "2026-11-01"} {
