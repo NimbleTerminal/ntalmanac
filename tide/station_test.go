@@ -162,6 +162,10 @@ func TestParseNOAAFields(t *testing.T) {
 	if s.ID != "8469198" {
 		t.Errorf("ID = %q, want 8469198 from the self URL", s.ID)
 	}
+	other := strings.Replace(string(datums), "/stations/8469198/", "/stations/1234567/", 1)
+	if _, err := ParseNOAA(harcon, []byte(other)); err == nil || !strings.Contains(err.Error(), "8469198") || !strings.Contains(err.Error(), "1234567") {
+		t.Fatalf("mismatched station IDs: got %v, want an error naming both stations", err)
+	}
 	// The datums payload has a "LAT" (lowest astronomical tide) key; it is not a latitude.
 	if s.Lat != 0 || s.Lon != 0 {
 		t.Errorf("Lat/Lon = %v, %v; payloads carry no position", s.Lat, s.Lon)
@@ -240,6 +244,10 @@ func TestParseNOAABadValues(t *testing.T) {
 		harcon, datums []byte
 		want           []string // substrings of the error
 	}{
+		{"missing amplitude", harcon(`{"name":"M2","phase_GMT":0,"speed":28.9}`), []byte(goodDatums), []string{"M2", "amplitude"}},
+		{"null amplitude", harcon(`{"name":"M2","amplitude":null,"phase_GMT":0,"speed":28.9}`), []byte(goodDatums), []string{"M2", "amplitude"}},
+		{"missing phase", harcon(`{"name":"M2","amplitude":1,"speed":28.9}`), []byte(goodDatums), []string{"M2", "phase_GMT"}},
+		{"null phase", harcon(`{"name":"M2","amplitude":1,"phase_GMT":null,"speed":28.9}`), []byte(goodDatums), []string{"M2", "phase_GMT"}},
 		// Predictions are computed about MSL, so a null MSL is fatal.
 		{"null MSL", harcon(m2), []byte(`{"datums":[{"name":"MSL","value":null},{"name":"MLLW","value":2.004}]}`), []string{`"MSL"`, "null"}},
 		{"missing MSL value", harcon(m2), []byte(`{"datums":[{"name":"MSL"},{"name":"MLLW","value":2.004}]}`), []string{`"MSL"`, "null"}},
@@ -259,6 +267,9 @@ func TestParseNOAABadValues(t *testing.T) {
 				}
 			}
 		})
+	}
+	if _, err := ParseNOAA(harcon(`{"name":"M2","amplitude":0,"phase_GMT":0,"speed":28.9}`), []byte(goodDatums)); err != nil {
+		t.Fatalf("explicit zero amplitude and phase: %v", err)
 	}
 	// Any other null or missing level is skipped: the station loads, and asking
 	// for that datum is an error naming it and listing the available levels.

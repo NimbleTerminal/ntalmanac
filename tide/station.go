@@ -61,16 +61,17 @@ type noaaHarcon struct {
 	Lat       *float64 `json:"lat"`
 	Lon       *float64 `json:"lng"`
 	Harmonics []struct {
-		Name      string  `json:"name"`
-		Amplitude float64 `json:"amplitude"`
-		PhaseGMT  float64 `json:"phase_GMT"`
-		Speed     float64 `json:"speed"`
+		Name      string   `json:"name"`
+		Amplitude *float64 `json:"amplitude"`
+		PhaseGMT  *float64 `json:"phase_GMT"`
+		Speed     float64  `json:"speed"`
 	} `json:"HarmonicConstituents"`
 }
 
 // The datums payload carries no station name or position. Its "LAT" key is
 // the lowest astronomical tide, not a latitude, so never match it to Lat.
 type noaaDatums struct {
+	Self   string   `json:"self"`
 	Units  string   `json:"units"`
 	LAT    *float64 `json:"LAT"`
 	HAT    *float64 `json:"HAT"`
@@ -93,7 +94,9 @@ var stationIDRe = regexp.MustCompile(`/stations/([^/.]+)[/.]`)
 // stations/{id}/harcon.json?units=metric and
 // stations/{id}/datums.json?units=metric.
 //
-// The ID is taken from the harcon "self" URL. Name, Lat and Lon are filled only
+// The ID is taken from the harcon "self" URL. If both payloads identify a
+// station, the IDs must match. Amplitude and phase_GMT must be non-null.
+// Name, Lat and Lon are filled only
 // if the harcon payload carries them (the real ones currently do not;
 // Stamford() adds them from the station metadata).
 // Constituent names are kept exactly as NOAA spells them; a name that is
@@ -143,6 +146,9 @@ func ParseNOAA(harcon, datums []byte) (*Station, error) {
 	}
 	if m := stationIDRe.FindStringSubmatch(h.Self); m != nil {
 		s.ID = m[1]
+		if dm := stationIDRe.FindStringSubmatch(d.Self); dm != nil && dm[1] != s.ID {
+			return nil, fmt.Errorf("tide: harcon station %q differs from datums station %q", s.ID, dm[1])
+		}
 	}
 
 	seen := make(map[string]bool, len(h.Harmonics))
@@ -161,11 +167,17 @@ func ParseNOAA(harcon, datums []byte) (*Station, error) {
 		if !(c.Speed > 0 && c.Speed <= 1000) {
 			return nil, fmt.Errorf("tide: constituent %q has out-of-range speed %v", c.Name, c.Speed)
 		}
-		if !(math.Abs(c.Amplitude) <= 100) || !(math.Abs(c.PhaseGMT) <= 36000) {
-			return nil, fmt.Errorf("tide: constituent %q has out-of-range amplitude %v or phase %v", c.Name, c.Amplitude, c.PhaseGMT)
+		if c.Amplitude == nil {
+			return nil, fmt.Errorf("tide: constituent %q has null or missing amplitude", c.Name)
+		}
+		if c.PhaseGMT == nil {
+			return nil, fmt.Errorf("tide: constituent %q has null or missing phase_GMT", c.Name)
+		}
+		if !(math.Abs(*c.Amplitude) <= 100) || !(math.Abs(*c.PhaseGMT) <= 36000) {
+			return nil, fmt.Errorf("tide: constituent %q has out-of-range amplitude %v or phase %v", c.Name, *c.Amplitude, *c.PhaseGMT)
 		}
 		s.Constituents = append(s.Constituents, Constituent{
-			Name: c.Name, Amplitude: c.Amplitude, Phase: c.PhaseGMT, Speed: c.Speed,
+			Name: c.Name, Amplitude: *c.Amplitude, Phase: *c.PhaseGMT, Speed: c.Speed,
 		})
 	}
 	if len(unknown) > 0 {
