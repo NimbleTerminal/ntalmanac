@@ -39,7 +39,7 @@ type keplerian struct {
 }
 
 // NASA JPL Standish & Williams Keplerian elements and centennial rates for J2000.0 ecliptic and
-// equinox (valid 1800–2050 AD; public domain).
+// equinox (valid 1800–2050 AD; public domain). Source URL and check date are in SOURCE.md.
 var (
 	earthOrbit = keplerian{
 		a: 1.00000261, e: 0.01671123, inc: -0.00001531, meanLon: 100.46457166, lonPeri: 102.93768193, lonNode: 0,

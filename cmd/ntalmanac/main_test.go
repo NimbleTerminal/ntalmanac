@@ -248,3 +248,59 @@ func TestCLISkippedSightTime(t *testing.T) {
 		t.Errorf("first valid time: exit %d, stdout %q, stderr %q", code, out, errOut)
 	}
 }
+
+var stamfordFiles = []string{"-harcon", "../../tide/stations/8469198/harcon.json", "-datums", "../../tide/stations/8469198/datums.json"}
+
+// -at needs a position; without one it must be rejected, not silently dropped.
+func TestCLISightNeedsPosition(t *testing.T) {
+	args := append([]string{"-date", "2026-06-12", "-at", "22:30"}, stamfordFiles...)
+	out, errOut, code := runCLI(t, args...)
+	if code != 2 || out != "" || !strings.Contains(errOut, "-lat") {
+		t.Errorf("-at without a position: exit %d, stdout %q, stderr %q", code, out, errOut)
+	}
+}
+
+// An explicit -lat 0 -lon 0 is a position (the Gulf of Guinea), not "none".
+func TestCLIZeroPosition(t *testing.T) {
+	args := append([]string{"-date", "2026-06-12", "-at", "22:30", "-lat", "0", "-lon", "0"}, stamfordFiles...)
+	out, errOut, code := runCLI(t, args...)
+	if code != 0 || errOut != "" {
+		t.Fatalf("exit %d, stderr %q", code, errOut)
+	}
+	for _, want := range []string{"sunrise", "moon:", "sight 22:30 EDT"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("-lat 0 -lon 0 output missing %q:\n%s", want, out)
+		}
+	}
+}
+
+// A sight whose tide state cannot be computed fails before anything is printed.
+func TestCLISightErrorPrintsNothing(t *testing.T) {
+	dir := t.TempDir()
+	harcon := dir + "/harcon.json"
+	datums := dir + "/datums.json"
+	if err := os.WriteFile(harcon, []byte(`{"units":"meters","HarmonicConstituents":[{"name":"SA","amplitude":0.05,"phase_GMT":130,"speed":0.0410686}]}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(datums, []byte(`{"units":"meters","datums":[{"name":"MSL","value":3.175},{"name":"MLLW","value":2.004}]}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	out, errOut, code := runCLI(t, "-date", "2026-06-12", "-days", "2", "-at", "22:30", "-lat", "41", "-lon", "-73.5", "-harcon", harcon, "-datums", datums)
+	if code != 1 || out != "" || !strings.Contains(errOut, "no tidal extremes") {
+		t.Errorf("exit %d, stdout %q, stderr %q", code, out, errOut)
+	}
+}
+
+func TestCLIEmptyDatum(t *testing.T) {
+	out, errOut, code := runCLI(t, "-date", "2026-06-12", "-datum", "")
+	if code != 0 || errOut != "" {
+		t.Fatalf("exit %d, stderr %q", code, errOut)
+	}
+	want, err := os.ReadFile("testdata/2026-06-12.golden")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if out != string(want) {
+		t.Errorf("-datum \"\" differs from the MLLW golden:\n%s", out)
+	}
+}

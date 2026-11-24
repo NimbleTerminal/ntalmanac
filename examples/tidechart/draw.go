@@ -66,6 +66,21 @@ func skyBandColor(sunAlt float64) color.RGBA {
 	}
 }
 
+// eventClock formats an event time as local HH:MM, rounded to the nearest minute as the ntalmanac
+// CLI and NOAA round theirs.
+func eventClock(t time.Time, loc *time.Location) string {
+	return t.Round(time.Minute).In(loc).Format("15:04")
+}
+
+// meterLabel labels a whole-meter gridline: "+1m", "-1m", and "0m" for the datum itself (the
+// gridline loop reaches it as a negative zero).
+func meterLabel(m float64) string {
+	if math.Abs(m) < 1e-6 {
+		return "0m"
+	}
+	return fmt.Sprintf("%+.0fm", m)
+}
+
 func drawTideChart(st *tide.Station, loc *time.Location, at time.Time, datum string, windowHours int) *image.RGBA {
 	c := demohelp.NewCanvas(chartW, chartH, colBg)
 
@@ -130,7 +145,7 @@ func drawTideChart(st *tide.Station, loc *time.Location, at time.Time, datum str
 			c.Line(float64(plotX0), float64(y), float64(plotX1), float64(y), 1.0, colGrid)
 		}
 		if math.Abs(math.Mod(m, 1.0)) < 1e-6 {
-			c.Text(plotX0-6, y-6, 1, 1, fmt.Sprintf("%+.0fm", m), colMuted)
+			c.Text(plotX0-6, y-6, 1, 1, meterLabel(m), colMuted)
 		}
 	}
 	yMHW := yOf(mhwInDatum)
@@ -188,7 +203,7 @@ func drawTideChart(st *tide.Station, loc *time.Location, at time.Time, datum str
 		}
 		c.Circle(ex, ey, 4.2, col)
 		if windowHours <= 24 || ev.Kind == tide.High {
-			lbl := fmt.Sprintf("%s %+.2f", ev.Time.In(loc).Format("15:04"), ev.Height)
+			lbl := fmt.Sprintf("%s %+.2f", eventClock(ev.Time, loc), ev.Height)
 			lx := int(math.Max(float64(plotX0+28), math.Min(float64(plotX1-28), ex)))
 			c.Text(lx, int(ey)+dy, 1, 0, lbl, col)
 		}
@@ -216,7 +231,7 @@ func drawTideChart(st *tide.Station, loc *time.Location, at time.Time, datum str
 	c.Text(plotX0, 12, 1, -1, fmt.Sprintf("%s (%s)  ·  %s", st.Name, st.ID, localAt.Format("Mon 2006-01-02 15:04 MST")), colText)
 	c.Text(plotX0, 30, 1, -1, fmt.Sprintf("Tide %+.2f m %s (%s %+.2f m/h)  ·  Next %s %s (%+.2f m)",
 		state.Height, datum, arrow, state.RateMPerHour,
-		state.Next.Kind, state.Next.Time.In(loc).Format("15:04"), state.Next.Height), colCurve)
+		state.Next.Kind, eventClock(state.Next.Time, loc), state.Next.Height), colCurve)
 
 	phase := astro.MoonPhase(at)
 	sunPos := astro.Sun(at, st.Lat, st.Lon)

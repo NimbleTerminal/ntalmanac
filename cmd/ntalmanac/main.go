@@ -104,6 +104,12 @@ func run(args []string, stdout, stderr io.Writer, now func() time.Time) int {
 		return 1
 	}
 
+	if *datum == "" {
+		*datum = tide.MLLW // the library's default; name it in the header
+	}
+	// A position is the built-in station's, one given with -lat and -lon (0, 0 included), or one
+	// the payload carried.
+	hasPos := set["lat"] || st.Lat != 0 || st.Lon != 0
 	if _, err := st.DatumOffset(*datum); err != nil {
 		fmt.Fprintf(stderr, "%v\n", err)
 		return 1
@@ -125,6 +131,10 @@ func run(args []string, stdout, stderr io.Writer, now func() time.Time) int {
 			fmt.Fprintf(stderr, "ntalmanac: bad -at %q, want HH:MM\n", *atClock)
 			return 2
 		}
+		if !hasPos {
+			fmt.Fprintln(stderr, "ntalmanac: -at needs the station's position; give -lat and -lon")
+			return 2
+		}
 	}
 
 	y, m, d := first.Date()
@@ -140,6 +150,12 @@ func run(args []string, stdout, stderr io.Writer, now func() time.Time) int {
 				return 2
 			}
 		}
+		for i := 0; i < *days; i++ {
+			if _, err := st.State(sightAt(i), *datum); err != nil {
+				fmt.Fprintf(stderr, "%v\n", err)
+				return 1
+			}
+		}
 	}
 	for i := 0; i < *days; i++ {
 		day := time.Date(y, m, d+i, 0, 0, 0, 0, loc)
@@ -150,7 +166,7 @@ func run(args []string, stdout, stderr io.Writer, now func() time.Time) int {
 		if hasSight {
 			at = sightAt(i)
 		}
-		if err := printDay(stdout, st, day, *datum, at); err != nil {
+		if err := printDay(stdout, st, day, *datum, hasPos, at); err != nil {
 			fmt.Fprintf(stderr, "%v\n", err)
 			return 1
 		}
@@ -158,8 +174,9 @@ func run(args []string, stdout, stderr io.Writer, now func() time.Time) int {
 	return 0
 }
 
-// printDay writes the block for the local calendar day starting at midnight day.
-func printDay(w io.Writer, st *tide.Station, day time.Time, datum string, at time.Time) error {
+// printDay writes the block for the local calendar day starting at midnight day. Sun, moon and the
+// sight at (when not zero) need the station's position, so they print only when hasPos.
+func printDay(w io.Writer, st *tide.Station, day time.Time, datum string, hasPos bool, at time.Time) error {
 	loc := day.Location()
 	next := time.Date(day.Year(), day.Month(), day.Day()+1, 0, 0, 0, 0, loc)
 	events, err := st.Extremes(day, next, datum)
@@ -179,7 +196,7 @@ func printDay(w io.Writer, st *tide.Station, day time.Time, datum string, at tim
 		fmt.Fprintf(w, "  %s  %-4s %5.2f\n", minute(e.Time, loc), e.Kind, e.Height)
 	}
 
-	if st.Lat == 0 && st.Lon == 0 {
+	if !hasPos {
 		return nil // no position, no sky
 	}
 	sun := astro.SunEvents(day, loc, st.Lat, st.Lon)

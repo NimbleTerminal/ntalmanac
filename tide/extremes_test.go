@@ -382,3 +382,64 @@ func TestExtremesCloseTogether(t *testing.T) {
 		t.Errorf("State just after %v: Prev %v, err %v", mid, st.Prev, err)
 	}
 }
+
+// A turning point within a couple of minutes of 00:00 UTC on January 1 is
+// placed on opposite sides of the boundary by the two years' constants, so a
+// naive scan sees it in both years (1922: two lows 72 s apart) or in neither
+// (182: the high vanishes). Exactly one must be reported, whatever the range.
+func TestExtremesTurningPointAtNewYear(t *testing.T) {
+	s := Stamford()
+	for _, year := range []int{1922, 182} {
+		b := time.Date(year, 1, 1, 0, 0, 0, 0, time.UTC)
+		evs, err := s.Extremes(b.Add(-12*time.Hour), b.Add(12*time.Hour), "MLLW")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(evs) != 3 {
+			t.Errorf("%d: %d extremes in 24 h, want 3: %v", year, len(evs), evs)
+		}
+		near := 0
+		for i, ev := range evs {
+			if i > 0 && (ev.Kind == evs[i-1].Kind || ev.Time.Sub(evs[i-1].Time) < 4*time.Hour) {
+				t.Errorf("%d: extremes %d,%d not alternating about six hours apart: %v, %v", year, i-1, i, evs[i-1], ev)
+			}
+			if ev.Time.Sub(b).Abs() <= 10*time.Minute {
+				near++
+			}
+		}
+		if near != 1 {
+			t.Errorf("%d: %d extremes within 10 min of the boundary, want 1: %v", year, near, evs)
+		}
+
+		// The same events come back from any range, however it cuts the boundary.
+		var all []Event
+		for _, cut := range []time.Duration{-5 * time.Minute, -30 * time.Second, 0, 10 * time.Second, time.Minute, 10 * time.Minute, 15 * time.Minute} {
+			lo, err := s.Extremes(b.Add(-12*time.Hour), b.Add(cut), "MLLW")
+			if err != nil {
+				t.Fatal(err)
+			}
+			hi, err := s.Extremes(b.Add(cut), b.Add(12*time.Hour), "MLLW")
+			if err != nil {
+				t.Fatal(err)
+			}
+			all = append(append(all[:0], lo...), hi...)
+			if len(all) != len(evs) {
+				t.Errorf("%d: split at %v gives %v, want %v", year, cut, all, evs)
+				continue
+			}
+			for i := range all {
+				if all[i] != evs[i] {
+					t.Errorf("%d: split at %v: event %d = %v, want %v", year, cut, i, all[i], evs[i])
+				}
+			}
+		}
+
+		st, err := s.State(b, "MLLW")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if st.Prev.Kind == st.Next.Kind || st.Next.Time.Sub(st.Prev.Time) < 4*time.Hour {
+			t.Errorf("%d: State at the boundary has Prev %v, Next %v", year, st.Prev, st.Next)
+		}
+	}
+}

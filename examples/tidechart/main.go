@@ -371,9 +371,9 @@ func (m *model) View() tea.View {
 	header := styleHead.Render("ntalmanac · Stamford Harbor Tide & Twilight") + "  " +
 		styleCyan.Render(fmt.Sprintf("%s  %+.2f m %s", local.Format("2006-01-02 15:04 MST"), ts.Height, m.datum()))
 	status := styleDim.Render(fmt.Sprintf("sunrise %s · sunset %s · civil %s–%s · next %s %s (%+.2f m)",
-		sunEv.Rise.In(m.loc).Format("15:04"), sunEv.Set.In(m.loc).Format("15:04"),
-		sunEv.CivilDawn.In(m.loc).Format("15:04"), sunEv.CivilDusk.In(m.loc).Format("15:04"),
-		ts.Next.Kind, ts.Next.Time.In(m.loc).Format("15:04"), ts.Next.Height))
+		eventClock(sunEv.Rise, m.loc), eventClock(sunEv.Set, m.loc),
+		eventClock(sunEv.CivilDawn, m.loc), eventClock(sunEv.CivilDusk, m.loc),
+		ts.Next.Kind, eventClock(ts.Next.Time, m.loc), ts.Next.Height))
 
 	var body string
 	rend := "picture"

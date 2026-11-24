@@ -22,7 +22,8 @@ import (
 // Because each calendar year has its own constants, Height is discontinuous
 // at 00:00 UTC on January 1: the curve steps by a few millimeters (3.3 mm
 // into 2027, up to about 3 cm in some years). NOAA's predictions have the
-// same step; Extremes and State never treat it as a turning point.
+// same step; Extremes and State do not report the step as a turning point
+// (see Extremes for a turning point that falls on it).
 func (s *Station) Height(t time.Time, datum string) (float64, error) {
 	off, err := s.DatumOffset(datum)
 	if err != nil {

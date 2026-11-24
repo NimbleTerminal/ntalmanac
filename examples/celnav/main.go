@@ -160,13 +160,18 @@ func (m *model) computeSights() (filtered []navSight, triad [3]navSight, all []n
 	return filtered, triad, all
 }
 
-// starHeaderRow returns the 0-based terminal line index of the USNO Navigational Stars header.
-// Layout above it: 1 header + 4 rounded-border almanac lines + 5 planet lines + 1 triad line = row 11.
-const starHeaderRow = 11
+// layout is where the clickable blocks of the rendered view sit, as 0-based terminal rows. The
+// almanac box wraps to more lines on a narrow terminal, so the rows come from the rendered blocks
+// and are never assumed.
+type layout struct {
+	boxTop, boxBottom int // first and last row of the bordered almanac box
+	starHeader        int // the USNO Navigational Stars header; star rows follow it
+}
 
 func (m *model) handleMouse(msg tea.MouseMsg) {
 	ev := msg.Mouse()
 	sights, _, _ := m.computeSights()
+	_, lay := m.render()
 	maxStarRows := max(4, m.height-18)
 
 	switch v := msg.(type) {
@@ -199,8 +204,8 @@ func (m *model) handleMouse(msg tea.MouseMsg) {
 		if v.Button != tea.MouseLeft {
 			return
 		}
-		// Clicking the twilight box (rows 1..4) jumps to evening civil dusk.
-		if ev.Y >= 1 && ev.Y <= 4 {
+		// Clicking the almanac box jumps to evening civil dusk.
+		if ev.Y >= lay.boxTop && ev.Y <= lay.boxBottom {
 			sunEv := astro.SunEvents(m.at, m.loc, m.station.Lat, m.station.Lon)
 			if !sunEv.CivilDusk.IsZero() {
 				m.at = sunEv.CivilDusk
@@ -210,13 +215,13 @@ func (m *model) handleMouse(msg tea.MouseMsg) {
 			return
 		}
 		// Clicking the navigational stars header cycles the filter.
-		if ev.Y == starHeaderRow {
+		if ev.Y == lay.starHeader {
 			m.filterIdx = (m.filterIdx + 1) % len(filterNames)
 			m.scroll = 0
 			return
 		}
 		// Clicking a star row selects/deselects that sight.
-		rowOffset := ev.Y - (starHeaderRow + 1)
+		rowOffset := ev.Y - (lay.starHeader + 1)
 		if rowOffset >= 0 && rowOffset < maxStarRows {
 			idx := m.scroll + rowOffset
 			if idx >= 0 && idx < len(sights) {
@@ -314,6 +319,15 @@ func (m *model) Summary() string {
 }
 
 func (m *model) View() tea.View {
+	content, _ := m.render()
+	v := tea.NewView(content)
+	v.AltScreen = true
+	v.MouseMode = tea.MouseModeCellMotion
+	return v
+}
+
+// render returns the view's content and the rows its clickable blocks occupy.
+func (m *model) render() (string, layout) {
 	w := max(76, m.width)
 	local := m.at.In(m.loc)
 	ts, _ := m.station.State(m.at, tide.MLLW)
@@ -415,20 +429,22 @@ func (m *model) View() tea.View {
 		}
 	}
 
+	// Every block is clipped to the width so that none wraps in the terminal; only the almanac
+	// box wraps, inside its border, and its height is measured.
 	clip := lipgloss.NewStyle().MaxWidth(w)
-	content := strings.Join([]string{
+	blocks := []string{
 		clip.Render(head),
 		stBorder.Width(max(40, w-2)).Render(almanacLine),
-		strings.Join(pLines, "\n"),
+		clip.Render(strings.Join(pLines, "\n")),
 		clip.Render(fixLine),
-		strings.Join(sLines, "\n"),
+		clip.Render(strings.Join(sLines, "\n")),
 		clip.Render(detailLine),
-	}, "\n")
-
-	v := tea.NewView(content)
-	v.AltScreen = true
-	v.MouseMode = tea.MouseModeCellMotion
-	return v
+	}
+	var lay layout
+	lay.boxTop = lipgloss.Height(blocks[0])
+	lay.boxBottom = lay.boxTop + lipgloss.Height(blocks[1]) - 1
+	lay.starHeader = lay.boxBottom + 1 + lipgloss.Height(blocks[2]) + lipgloss.Height(blocks[3])
+	return strings.Join(blocks, "\n"), lay
 }
 
 func main() {

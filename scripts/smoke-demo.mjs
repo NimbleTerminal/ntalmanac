@@ -228,8 +228,9 @@ await smokeDemo('skydome', [
 ]);
 
 await smokeDemo('celnav', [
-  // SGR left-click header pauses; row 12 cycles filter; row 13 selects star sight reduction.
+  // SGR left-click header pauses. At 110 columns the almanac box is 6 lines, so the star header is
+  // terminal row 14 (cycles filter) and the first star is row 15 (selects star sight reduction).
   { input: '\x1b[<0;10;1M\x1b[<0;10;1m', expect: 'CelNav [PAUSED]:' },
-  { input: '\x1b[<0;10;12M\x1b[<0;10;12m', expect: 'filter=horizon' },
-  { input: '\x1b[<0;10;13M\x1b[<0;10;13m', expect: 'sel=' },
+  { input: '\x1b[<0;10;14M\x1b[<0;10;14m', expect: 'filter=horizon' },
+  { input: '\x1b[<0;10;15M\x1b[<0;10;15m', expect: 'sel=' },
 ]);

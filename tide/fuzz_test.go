@@ -64,6 +64,7 @@ func FuzzParseNOAA(f *testing.F) {
 func FuzzTidePredictions(f *testing.F) {
 	f.Add(int64(1781289420), int32(0), uint16(36), uint8(0))         // 2026-06-12 19:27Z
 	f.Add(int64(1798761599), int32(999999999), uint16(48), uint8(1)) // New Year boundary
+	f.Add(int64(-1514764800), int32(0), uint16(24), uint8(0))        // 1922-01-01T00:00Z: a low within a minute of the boundary in both years
 	f.Add(int64(0), int32(0), uint16(1), uint8(2))
 	f.Add(int64(-631152000), int32(500000), uint16(72), uint8(3))
 

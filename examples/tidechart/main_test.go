@@ -4,6 +4,7 @@ package main
 
 import (
 	"image/png"
+	"math"
 	"os"
 	"path/filepath"
 	"strings"
@@ -87,5 +88,32 @@ func TestDrawAndModelTransitions(t *testing.T) {
 	plain := ansi.Strip(m.View().Content)
 	if !strings.Contains(plain, "◆") || !strings.Contains(m.Summary(), "view=cells") {
 		t.Fatalf("cells view missing cursor or summary:\n%s", plain)
+	}
+}
+
+// Event times are rounded to the minute, as the CLI and NOAA print them, not truncated.
+func TestEventClockRounds(t *testing.T) {
+	m := newModel()
+	for _, c := range []struct {
+		sec  int
+		want string
+	}{{0, "09:20"}, {29, "09:20"}, {30, "09:21"}, {59, "09:21"}} {
+		at := time.Date(2026, 6, 12, 9, 20, c.sec, 0, m.loc)
+		if got := eventClock(at, m.loc); got != c.want {
+			t.Errorf("eventClock(09:20:%02d) = %s, want %s", c.sec, got, c.want)
+		}
+	}
+}
+
+// The datum gridline is "0m", never "-0m" from a negative zero.
+func TestMeterLabel(t *testing.T) {
+	negZero := math.Ceil(-0.45)
+	for _, c := range []struct {
+		m    float64
+		want string
+	}{{negZero, "0m"}, {0, "0m"}, {1, "+1m"}, {-1, "-1m"}, {2, "+2m"}} {
+		if got := meterLabel(c.m); got != c.want {
+			t.Errorf("meterLabel(%v) = %q, want %q", c.m, got, c.want)
+		}
 	}
 }

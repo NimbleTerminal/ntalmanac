@@ -67,8 +67,11 @@ const (
 // sub-millimeter ripple on a stand, may be reported as one or missed).
 //
 // Height steps at 00:00 UTC on January 1 (see Height), so each sample
-// interval is evaluated with one year's constants; the step itself is never
-// reported as an extreme.
+// interval is evaluated with one year's constants and the step alone is never
+// an extreme. A turning point within a few minutes of that instant lies on
+// opposite sides of it in the two years' curves, which would show it twice or
+// not at all; it is reported once, as the old year's extreme when that falls
+// before the boundary and otherwise at the boundary itself.
 func (s *Station) Extremes(from, to time.Time, datum string) ([]Event, error) {
 	if from.After(to) {
 		return nil, fmt.Errorf("tide: Extremes range is reversed: from %s is after to %s", from.UTC().Format(time.RFC3339), to.UTC().Format(time.RFC3339))
@@ -96,8 +99,21 @@ func (s *Station) Extremes(from, to time.Time, datum string) ([]Event, error) {
 		return k
 	}
 
-	var out []Event
+	// found holds every turning point of the scan, which is wider than
+	// [from, to) so that the year-boundary rule below sees both neighbors of
+	// a boundary and gives the same events for every requested range.
+	type root struct {
+		Event
+		step bool // the rate reverses across January 1 00:00, not at a zero
+	}
+	var found []root
 	crosses := func(ra, rb float64) bool { return (ra > 0 && rb <= 0) || (ra < 0 && rb >= 0) }
+	kindOf := func(before float64) EventKind {
+		if before > 0 {
+			return High
+		}
+		return Low
+	}
 	// emit refines the sign change of the rate in [a, b] and records it.
 	emit := func(yt *yearTable, a, b time.Time, ra float64) {
 		lo, hi := a, b
@@ -110,29 +126,31 @@ func (s *Station) Extremes(from, to time.Time, datum string) ([]Event, error) {
 			}
 		}
 		t := lo.Add(hi.Sub(lo) / 2)
-		if t.Before(from) || !t.Before(to) {
-			return
-		}
 		h, _, _ := s.harmonic(yt, t)
-		kind := Low
-		if ra > 0 {
-			kind = High
-		}
-		out = append(out, Event{Time: t, Height: h - off, Kind: kind})
+		found = append(found, root{Event: Event{Time: t, Height: h - off, Kind: kindOf(ra)}})
 	}
 
-	// One interval of margin on the left catches a root that lies exactly on
-	// a sample point at from.
-	a := from.Truncate(scanStep).Add(-scanStep)
+	// Two intervals of margin on the left and one on the right: enough to
+	// catch a root exactly on a sample point at from, and both neighbors
+	// within scanStep of a year boundary that is itself within scanStep of
+	// the range.
+	a := from.Truncate(scanStep).Add(-2 * scanStep)
+	end := to.Add(scanStep)
 	yt := yearConstants(a.Year())
 	k := slopeBound(yt)
 	ra := rate(yt, a)
-	for a.Before(to) {
+	for a.Before(end) {
 		b := a.Add(scanStep)
 		if y := a.Year(); y != yt.start.Year() {
+			// a is January 1 00:00 and ra is still the old year's rate there.
 			yt = yearConstants(y)
 			k = slopeBound(yt)
+			rOld := ra
 			ra = rate(yt, a)
+			if crosses(rOld, ra) {
+				h, _, _ := s.harmonic(yt, a)
+				found = append(found, root{Event: Event{Time: a, Height: h - off, Kind: kindOf(rOld)}, step: true})
+			}
 		}
 		rb := rate(yt, b) // within a's year, even when b is January 1 00:00
 		if math.Min(math.Abs(ra), math.Abs(rb)) <= k*scanStep.Hours() {
@@ -150,6 +168,25 @@ func (s *Station) Extremes(from, to time.Time, datum string) ([]Event, error) {
 			}
 		}
 		a, ra = b, rb
+	}
+
+	// A rate that reverses across the boundary is a turning point of the
+	// stepped curve. When each year's curve also turns the other way within
+	// scanStep of it, the three are one turning point that the two years
+	// place either side of the boundary: keep the old year's. Otherwise the
+	// two years place it past each other and the boundary is all there is.
+	var out []Event
+	for i := 0; i < len(found); i++ {
+		r := found[i]
+		if r.step && i > 0 && i+1 < len(found) && !found[i-1].step && !found[i+1].step &&
+			r.Time.Sub(found[i-1].Time) < scanStep && found[i+1].Time.Sub(r.Time) < scanStep {
+			i++ // drop the step and the new year's copy
+			continue
+		}
+		if r.Time.Before(from) || !r.Time.Before(to) {
+			continue
+		}
+		out = append(out, r.Event)
 	}
 	return out, nil
 }

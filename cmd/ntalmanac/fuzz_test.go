@@ -16,6 +16,7 @@ func FuzzCLI(f *testing.F) {
 	f.Add("-date\x002026-06-12")
 	f.Add("-date\x002026-06-12\x00-at\x0022:30\x00-datum\x00MSL")
 	f.Add("-days\x002\x00-datum\x00NAVD88")
+	f.Add("-days=2")
 	f.Add("-station\x009999999")
 	f.Add("-bogus")
 
@@ -27,12 +28,19 @@ func FuzzCLI(f *testing.F) {
 			if len(args) > 12 {
 				args = args[:12]
 			}
-			// Cap -days during fuzzing so a random "-days 9999999" does not spin for seconds.
-			for i := 0; i+1 < len(args); i++ {
-				if args[i] == "-days" || args[i] == "--days" {
-					if len(args[i+1]) > 1 {
-						args[i+1] = args[i+1][:1]
+			// Cap -days during fuzzing, in both "-days N" and "-days=N" forms, so a random
+			// "-days 9999999" does not spin for seconds.
+			for i, a := range args {
+				name, val, hasVal := strings.Cut(a, "=")
+				if name != "-days" && name != "--days" {
+					continue
+				}
+				if hasVal {
+					if len(val) > 1 {
+						args[i] = name + "=" + val[:1]
 					}
+				} else if i+1 < len(args) && len(args[i+1]) > 1 {
+					args[i+1] = args[i+1][:1]
 				}
 			}
 		}
