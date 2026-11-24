@@ -2,6 +2,9 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 
+import { ActionController } from '../web/booba/actions.js';
+import { encodeKey } from '../web/booba/key_encoder.js';
+
 const root = path.resolve(import.meta.dirname, '..', 'web');
 const demos = ['tidechart', 'skydome', 'celnav'];
 
@@ -46,4 +49,45 @@ for (const match of html.matchAll(hrefRe)) {
   assert.ok(st.isFile(), `broken relative reference in index.html: ${ref}`);
 }
 
-console.log(`check-site ok: verified ${requiredFiles.length} assets and ${demos.length} WASM demos`);
+// Guard BoobaTerminal call sites in site.js against booba.js's actual class surface.
+const siteJS = await fs.readFile(path.join(root, 'site.js'), 'utf8');
+const boobaJS = await fs.readFile(path.join(root, 'booba', 'booba.js'), 'utf8');
+const siteCodeNoStrings = siteJS.replace(/'[^']*'|`[^`]*`/g, '""');
+for (const match of siteCodeNoStrings.matchAll(/\bbooba\.([A-Za-z_][A-Za-z0-9_]*)\b/g)) {
+  const prop = match[1];
+  const definedInClass =
+    new RegExp(`\\b(?:async\\s+|get\\s+|set\\s+)?${prop}\\s*\\(`).test(boobaJS) ||
+    new RegExp(`\\bthis\\.${prop}\\s*=`).test(boobaJS);
+  assert.equal(definedInClass, true, `site.js references nonexistent BoobaTerminal member: booba.${prop}`);
+}
+assert.match(siteJS, /canEncode\s*:/, 'site.js must pass an { canEncode, encode } ActionKeyEncoder object');
+
+// Verify ActionController activates actions cleanly with the encoder shape used in site.js.
+let sent = null;
+const encoder = {
+  canEncode: (gesture) => encodeKey(gesture, {}) !== null,
+  encode: (gesture) => encodeKey(gesture, {}),
+};
+const ctrl = new ActionController({
+  canSendKey: (g) => encoder.canEncode(g),
+  sendKey: (g) => {
+    sent = encoder.encode(g);
+    return sent !== null;
+  },
+});
+ctrl.setConnected(true);
+ctrl.setReadOnly(false);
+ctrl.publish({
+  version: 1,
+  instance: 'check',
+  context: 'ntalmanac-demo',
+  revision: 1,
+  actions: [{ id: 'pause', label: 'Pause', enabled: true, keys: [{ key: 'space', modifiers: [] }], preferred: 0 }],
+  short: ['pause'],
+  full: [['pause']],
+});
+assert.equal(ctrl.canActivate('pause', 0), true, 'expected ActionController action to be activatable');
+assert.equal(ctrl.capture('pause', 0)(), true, 'expected ActionController capture()() to succeed');
+assert.equal(sent, ' ', 'expected space gesture to encode to " "');
+
+console.log(`check-site ok: verified ${requiredFiles.length} assets, ${demos.length} WASM demos, and BoobaTerminal bindings`);

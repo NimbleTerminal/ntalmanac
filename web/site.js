@@ -59,14 +59,17 @@ async function start() {
 
   setStatus('Initializing terminal…');
   await booba.init();
-  booba.setActionKeyEncoder((gesture) => booba.encodeKey(gesture));
+  booba.setActionKeyEncoder({
+    canEncode: (gesture) => booba.encodeKey(gesture) !== null,
+    encode: (gesture) => booba.encodeKey(gesture),
+  });
   installActionBar(booba.actions, {
     parent: controls,
     openKeyboard: () => booba.focus(),
-    onLayout: () => booba.fit(),
+    onLayout: () => booba.fitAddon?.fit(),
   });
-  if (booba.term) {
-    installRendererHud(booba.term, { parent: document.querySelector('main') });
+  if (booba.terminal) {
+    installRendererHud(booba.terminal, { parent: document.querySelector('main') });
   }
 
   setStatus(`Fetching ${demo.wasm}…`);
@@ -79,7 +82,7 @@ async function start() {
     setStatus(`Exited: ${err.message}`);
   });
 
-  await booba.connectWasm();
+  booba.connectWasm();
   booba.focus();
 }
 
