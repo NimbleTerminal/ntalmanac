@@ -128,12 +128,29 @@ func run(args []string, stdout, stderr io.Writer, now func() time.Time) int {
 	}
 
 	y, m, d := first.Date()
+	// Validate every requested sight before writing any part of a multi-day table.
+	sightAt := func(i int) time.Time {
+		return time.Date(y, m, d+i, sightHM.Hour(), sightHM.Minute(), 0, 0, loc)
+	}
+	if hasSight {
+		for i := 0; i < *days; i++ {
+			at := sightAt(i)
+			if at.Hour() != sightHM.Hour() || at.Minute() != sightHM.Minute() {
+				fmt.Fprintf(stderr, "ntalmanac: -at %s does not exist on %s in %s\n", *atClock, at.Format("2006-01-02"), loc)
+				return 2
+			}
+		}
+	}
 	for i := 0; i < *days; i++ {
 		day := time.Date(y, m, d+i, 0, 0, 0, 0, loc)
 		if i > 0 {
 			fmt.Fprintln(stdout)
 		}
-		if err := printDay(stdout, st, day, *datum, hasSight, sightHM); err != nil {
+		var at time.Time
+		if hasSight {
+			at = sightAt(i)
+		}
+		if err := printDay(stdout, st, day, *datum, at); err != nil {
 			fmt.Fprintf(stderr, "%v\n", err)
 			return 1
 		}
@@ -142,7 +159,7 @@ func run(args []string, stdout, stderr io.Writer, now func() time.Time) int {
 }
 
 // printDay writes the block for the local calendar day starting at midnight day.
-func printDay(w io.Writer, st *tide.Station, day time.Time, datum string, hasSight bool, sightHM time.Time) error {
+func printDay(w io.Writer, st *tide.Station, day time.Time, datum string, at time.Time) error {
 	loc := day.Location()
 	next := time.Date(day.Year(), day.Month(), day.Day()+1, 0, 0, 0, 0, loc)
 	events, err := st.Extremes(day, next, datum)
@@ -176,11 +193,8 @@ func printDay(w io.Writer, st *tide.Station, day time.Time, datum string, hasSig
 	fmt.Fprintf(w, "  moon: %s %.0f%%  rise %s  set %s\n", ph.Name, ph.Illumination*100,
 		clock(moon.Rise, moon.HasRise, loc), clock(moon.Set, moon.HasSet, loc))
 
-	if hasSight {
-		at := time.Date(day.Year(), day.Month(), day.Day(), sightHM.Hour(), sightHM.Minute(), 0, 0, loc)
-		if err := printSight(w, st, at, datum); err != nil {
-			return err
-		}
+	if !at.IsZero() {
+		return printSight(w, st, at, datum)
 	}
 	return nil
 }

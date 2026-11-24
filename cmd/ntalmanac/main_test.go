@@ -232,3 +232,19 @@ func TestCLISightTable(t *testing.T) {
 		}
 	}
 }
+
+func TestCLISkippedSightTime(t *testing.T) {
+	for _, args := range [][]string{
+		{"-date", "2026-03-08", "-at", "02:30"},
+		{"-date", "2026-03-07", "-days", "2", "-at", "02:30"},
+	} {
+		out, errOut, code := runCLI(t, args...)
+		if code != 2 || out != "" || !strings.Contains(errOut, "02:30 does not exist on 2026-03-08 in America/New_York") {
+			t.Errorf("%v: exit %d, stdout %q, stderr %q", args, code, out, errOut)
+		}
+	}
+	out, errOut, code := runCLI(t, "-date", "2026-03-08", "-at", "03:00")
+	if code != 0 || errOut != "" || !strings.Contains(out, "sight 03:00 EDT") {
+		t.Errorf("first valid time: exit %d, stdout %q, stderr %q", code, out, errOut)
+	}
+}
