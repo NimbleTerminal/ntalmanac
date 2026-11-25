@@ -76,6 +76,14 @@ tasks:
       - go -C examples build -mod=readonly ./...
 
   ###############################################################################
+  # NOAA station data. The only task that uses the network.
+
+  stations:update:
+    desc: 'Download every NOAA harmonic station, paced at one request a second (roughly 45 minutes), and rewrite the pack, its SOURCE.md and the Stamford test data'
+    cmds:
+      - go run -mod=readonly ./cmd/ntstations
+
+  ###############################################################################
   # Interactive Demos & Browser WebAssembly Gallery
 
   run-tidechart:
