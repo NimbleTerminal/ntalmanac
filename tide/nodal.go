@@ -31,6 +31,7 @@ type astro struct {
 	I, nu, xi           float64 // Schureman I, ν, ξ
 	nup, nupp           float64 // Schureman ν′ and ν″ (as ν″, not 2ν″)
 	P                   float64 // Schureman P = p - ξ
+	p0                  float64 // p at the instant V0 is taken, set by computeYearConstants on the mid-year arguments (for uM1)
 }
 
 // Mean longitude polynomials in Julian centuries from J2000.0 (Meeus).
@@ -232,21 +233,52 @@ func uL2(a *astro) float64 {
 	return 2*a.xi - 2*a.nu - R
 }
 
-// M1: eq. 202, tan Q = (5 cos I − 1)/(7 cos I + 1)·tan P, with Q taken in
-// the same quadrant as P. Schureman writes the M1 argument as
-// T − s + h − 90° + ξ − ν + Q, whose mean speed includes the perigee p
-// through Q. NOAA lists M1 at that speed (T − s + h + p), so V here carries p
-// and u carries the remainder: ξ − ν + Q − p = Q − P − ν.
+// M1: Schureman writes the M1 argument as T − s + h − 90° + ξ − ν + Q, that
+// is V = T − s + h − 90° and u = ξ − ν + Q, with tan Q = (5 cos I − 1)/(7 cos I + 1)·tan P
+// (eq. 202) and Q in the same quadrant as P. Q circulates with P, so its mean
+// motion is the perigee's and M1's speed is that of T − s + h + p, the speed
+// NOAA lists. The basic's V therefore carries p, and u takes a p back out.
 //
-// Against NOAA's Stamford predictions for 2020-2040 this M1 tracks NOAA's f
-// and the P dependence of u, but NOAA's M1 argument sits a constant ~20° ahead
-// of it (origin unknown; not the phase_local/phase_GMT conversion). With
-// H = 4 mm that is a ≤1.6 mm residual, the bulk of the remaining error. It is
-// left as Schureman gives it rather than fitted to the oracle.
+// The p it takes out is a.p0, the p of January 1 that V0 carries, not the
+// mid-year p: V0 + u is Schureman's V on January 1 plus his whole u, Q
+// included, at mid-year. This is NOAA's convention, reproduced on purpose so
+// that predictions match NOAA's. It is not Schureman's argument. V0 advances
+// at a speed that includes p's motion, so by mid-year V carries the mid-year
+// p, and taking that out (u = Q − P − ν, which this function returned before,
+// the rule every other u here follows) gives Schureman's argument itself at
+// mid-year. NOAA's predictions put M1 a constant 20.3° ahead of that all
+// year, p's motion over half a year: what results when V0 is taken without p,
+// u is the whole ξ − ν + Q at mid-year and the sum advances at a speed that
+// includes p, so that the perigee's first half-year is counted in Q and again
+// in the speed.
+//
+// That convention is inferred from NOAA's predictions at four stations, not
+// read from NOAA's code. The offset of the M1 argument that best fits each
+// pinned oracle (m1_test.go; the 6-minute series on every tenth row), with
+// u = Q − P − ν and with this u:
+//
+//	Stamford 2026 high and low waters     +20.5°    0.0°
+//	Stamford 6-minute, January 2026       +21.0°   +0.5°
+//	Stamford 6-minute, June 2026          +20.5°    0.0°
+//	Stamford 2031 high and low waters     +20.5°   +0.5°
+//	Stamford 2037/2038 new year           +19.5°   −0.5°
+//	Anchorage June 2026                   +21.0°   +0.5°
+//	Anchorage December 2026               +21.0°   +1.0°
+//	Anchorage March 2031                  +20.5°   +0.5°
+//	San Francisco June 2026               +20.5°    0.0°
+//	Pensacola June 2026                   +22.0°   +1.5°
+//
+// Q − P runs from −9° to +19° over those years, so the offset does not come
+// from Q. In the data it is indistinguishable from a constant of about 20.5°;
+// the half-year of p is used because it follows from the convention above and
+// needs no fitted number. f (fM1) fits NOAA either way and is Schureman's. Do
+// not restore u = Q − P − ν for consistency without re-running the oracles
+// (TestM1MatchesNOAA): Pensacola's high and low waters then miss NOAA's by
+// more than six minutes.
 func uM1(a *astro) float64 {
 	P, I := a.P*d2r, a.I*d2r
 	Q := math.Atan2((5*math.Cos(I)-1)*math.Sin(P), (7*math.Cos(I)+1)*math.Cos(P))
-	return math.Remainder(Q-P, 2*math.Pi)*r2d - a.nu
+	return math.Remainder(float64(Q*r2d)+a.xi-a.nu-a.p0, 360)
 }
 
 func sq(x float64) float64   { return x * x }
@@ -501,6 +533,7 @@ func computeYearConstants(year int) *yearTable {
 	end := time.Date(year+1, 1, 1, 0, 0, 0, 0, time.UTC)
 	a0 := astroAt(start)
 	am := astroAt(start.Add(end.Sub(start) / 2))
+	am.p0 = a0.p // uM1 removes the p that V0 carries
 	yt := &yearTable{start: start, args: make(map[string]yearArgs, len(nodalTable))}
 	for name, e := range nodalTable {
 		v, u, f := 0.0, 0.0, 1.0

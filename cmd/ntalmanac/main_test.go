@@ -601,7 +601,8 @@ func TestMinute(t *testing.T) {
 
 // TestCLIDSTGolden pins the whole day table across a daylight-saving change. Each line was checked
 // against NOAA hilo-2026.json (converted to America/New_York; NOAA rounds to the minute) and
-// USNO rstt-2026-*.json.
+// USNO rstt-2026-*.json. Two tide rows fall within two seconds of the half minute and print one
+// minute from NOAA's: 21:45 on 2026-03-08 (NOAA 21:46) and 10:13 on 2026-11-01 (NOAA 10:12).
 func TestCLIDSTGolden(t *testing.T) {
 	for _, date := range []string{"2026-03-08", "2026-11-01"} {
 		out, errOut, code := runCLI(t, "-date", date)

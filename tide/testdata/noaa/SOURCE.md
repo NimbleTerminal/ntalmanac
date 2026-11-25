@@ -24,3 +24,16 @@ downloaded. Heights are meters above MLLW; `time_zone=gmt`, so every `t` is UTC.
 - `hilo-9455920-2026-12.json`: https://api.tidesandcurrents.noaa.gov/api/prod/datagetter?station=9455920&datum=MLLW&time_zone=gmt&units=metric&format=json&application=ntalmanac&product=predictions&interval=hilo&begin_date=20261201&end_date=20261231
 - `hilo-9455920-2031-03.json`: https://api.tidesandcurrents.noaa.gov/api/prod/datagetter?station=9455920&datum=MLLW&time_zone=gmt&units=metric&format=json&application=ntalmanac&product=predictions&interval=hilo&begin_date=20310301&end_date=20310331
   (the solar diurnals TK1, P1, S1, K1, RP1 and KP1 are nearly collinear within one month, and node factors barely move within one year. December 2026 is half a year from June 2026, where RP1, TK1 and S1 are reversed against K1; March 2031 is five years on, about a quarter of the nodal cycle, where the node factors have moved much of their range)
+
+# NOAA predictions for stations 9414290 (San Francisco, CA) and 8729840 (Pensacola, FL)
+
+Test oracles for packed stations whose tide is not semidiurnal (`tide/noaa`, `TestPackStationsMatchNOAA`).
+Stamford is semidiurnal; these add one mixed and one diurnal station, each a long-established NOAA
+reference station. 9414290 San Francisco is NOAA tide type `Mixed`, on the Pacific coast, and one of
+NOAA's longest-running reference stations; 8729840 Pensacola is NOAA tide type `Diurnal`, on the Gulf
+coast. Both tide types are as NOAA's harmonic station list gave them on 2026-11-23. Public domain, NOAA
+CO-OPS. Retrieved 2026-11-24 from the CO-OPS Data API, stored byte-for-byte as downloaded. Heights
+are meters above MLLW; `time_zone=gmt`, so every `t` is UTC.
+
+- `hilo-9414290-2026-06.json`: https://api.tidesandcurrents.noaa.gov/api/prod/datagetter?station=9414290&datum=MLLW&time_zone=gmt&units=metric&format=json&application=ntalmanac&product=predictions&interval=hilo&begin_date=20260601&end_date=20260630
+- `hilo-8729840-2026-06.json`: https://api.tidesandcurrents.noaa.gov/api/prod/datagetter?station=8729840&datum=MLLW&time_zone=gmt&units=metric&format=json&application=ntalmanac&product=predictions&interval=hilo&begin_date=20260601&end_date=20260630

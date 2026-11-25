@@ -5,6 +5,7 @@ package noaa
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"math"
 	"os"
 	"regexp"
@@ -196,6 +197,121 @@ func TestStamfordMatchesJSON(t *testing.T) {
 		case g != w:
 			t.Errorf("datum %s = %v, want %v", name, g, w)
 		}
+	}
+}
+
+// noaaHiLo is one row of a pinned NOAA datagetter high/low file in
+// ../testdata/noaa (see SOURCE.md there). With time_zone=gmt, T is UTC.
+type noaaHiLo struct {
+	T    time.Time
+	V    float64 // meters above MLLW
+	Kind tide.EventKind
+}
+
+// loadNOAAHiLo parses ../testdata/noaa/name as package tide's tests parse
+// their oracles.
+func loadNOAAHiLo(t *testing.T, name string) []noaaHiLo {
+	t.Helper()
+	b, err := os.ReadFile("../testdata/noaa/" + name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var raw struct {
+		Predictions []struct {
+			T    string `json:"t"`
+			V    string `json:"v"`
+			Type string `json:"type"`
+		} `json:"predictions"`
+	}
+	if err := json.Unmarshal(b, &raw); err != nil {
+		t.Fatalf("%s: %v", name, err)
+	}
+	out := make([]noaaHiLo, len(raw.Predictions))
+	for i, p := range raw.Predictions {
+		tm, err := time.ParseInLocation("2006-01-02 15:04", p.T, time.UTC)
+		if err != nil {
+			t.Fatalf("%s row %d: %v", name, i, err)
+		}
+		v, err := strconv.ParseFloat(p.V, 64)
+		if err != nil {
+			t.Fatalf("%s row %d: %v", name, i, err)
+		}
+		var kind tide.EventKind
+		switch p.Type {
+		case "H":
+			kind = tide.High
+		case "L":
+			kind = tide.Low
+		default:
+			t.Fatalf("%s row %d: type %q, want H or L", name, i, p.Type)
+		}
+		out[i] = noaaHiLo{T: tm, V: v, Kind: kind}
+	}
+	return out
+}
+
+// TestPackStationsMatchNOAA holds two more packed stations to the library's
+// targets against NOAA's own high and low waters for June 2026 (see
+// ../testdata/noaa/SOURCE.md): 9414290 San Francisco, CA, whose tide is mixed,
+// and 8729840 Pensacola, FL, whose tide is diurnal. Extremes must give as many
+// events as NOAA lists, each the same kind as NOAA's in turn and within 6
+// minutes and 0.03 m of it.
+func TestPackStationsMatchNOAA(t *testing.T) {
+	from := time.Date(2026, 6, 1, 0, 0, 0, 0, time.UTC)
+	to := from.AddDate(0, 1, 0)
+	for _, id := range []string{"9414290", "8729840"} {
+		t.Run(id, func(t *testing.T) {
+			name := "hilo-" + id + "-2026-06.json"
+			want := loadNOAAHiLo(t, name)
+			if len(want) < 50 {
+				t.Fatalf("%s: %d rows, want at least 50 for the month", name, len(want))
+			}
+			for i, w := range want {
+				if w.T.Before(from) || !w.T.Before(to) {
+					t.Fatalf("%s row %d at %s is outside [%s, %s)", name, i, w.T.Format(time.RFC3339), from.Format(time.RFC3339), to.Format(time.RFC3339))
+				}
+			}
+			s, err := Station(id)
+			if err != nil {
+				t.Fatal(err)
+			}
+			got, err := s.Extremes(from, to, tide.MLLW)
+			if err != nil {
+				t.Fatal(err)
+			}
+			label := id + " " + s.Name
+			if len(got) != len(want) {
+				t.Errorf("%s: %d extremes, NOAA has %d", label, len(got), len(want))
+				n := min(len(got), len(want))
+				for i := 0; i < n; i++ {
+					if got[i].Kind != want[i].Kind || got[i].Time.Sub(want[i].T).Abs() > 30*time.Minute {
+						t.Logf("%s: first mismatch at index %d: got %s %s, NOAA %s %s", label, i,
+							got[i].Kind, got[i].Time.Format(time.RFC3339), want[i].Kind, want[i].T.Format(time.RFC3339))
+						return
+					}
+				}
+				// The common prefix pairs up, so the difference is at the end.
+				for _, g := range got[n:] {
+					t.Logf("%s: unmatched trailing event: got %s %s", label, g.Kind, g.Time.Format(time.RFC3339))
+				}
+				for _, w := range want[n:] {
+					t.Logf("%s: unmatched trailing event: NOAA %s %s", label, w.Kind, w.T.Format(time.RFC3339))
+				}
+				return
+			}
+			var maxDt time.Duration
+			var maxDh float64
+			for i, w := range want {
+				g := got[i]
+				dt, dh := g.Time.Sub(w.T).Abs(), math.Abs(g.Height-w.V)
+				maxDt, maxDh = max(maxDt, dt), max(maxDh, dh)
+				if g.Kind != w.Kind || dt > 6*time.Minute || dh > 0.03 {
+					t.Errorf("%s: event %d is %s %.3f m at %s, NOAA %s %.3f m at %s (Δt %v, Δh %.3f m; want the same kind, Δt ≤ 6m, Δh ≤ 0.03 m)",
+						label, i, g.Kind, g.Height, g.Time.Format(time.RFC3339), w.Kind, w.V, w.T.Format(time.RFC3339), dt, dh)
+				}
+			}
+			t.Logf("%s: %d extremes, max |Δt| %v, max |Δh| %.4f m", label, len(want), maxDt, maxDh)
+		})
 	}
 }
 
