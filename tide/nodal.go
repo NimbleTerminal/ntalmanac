@@ -284,6 +284,27 @@ var (
 		func(a *astro) float64 { return 1.5 * uM2(a) }}
 )
 
+// Basic constituents beyond NOAA's standard 37 (Schureman Table 2). σ1 takes
+// the node factor and angle of O1, χ1 and θ1 those of J1. π1, ψ1 and φ1 are
+// solar diurnals; like P1 they have f = 1 and u = 0.
+//
+// NOAA's names TK1, RP1 and KP1 read as the compounds T2 − K1, R2 − P1 and
+// K2 − P1, which share the speeds of π1, ψ1 and φ1. The table uses the basics.
+// For RP1 NOAA's Anchorage predictions follow ψ1's argument, T + 2h − p1 − 90°:
+// the compound is 180° from it (Schureman writes R2 as 2T + h − p1 + 180°) and
+// misses the oracle (see extended_test.go). For TK1 and KP1 the two forms have
+// the same argument and differ only in f and u (the compounds would take K1's
+// and K2's); the oracle cannot tell them apart at their 4-9 mm amplitudes, so
+// they follow RP1 for consistency.
+var (
+	bSIGMA1 = &basic{[7]float64{1, -3, 2, 0, 0, 0, 1}, fO1, uO1}
+	bCHI1   = &basic{[7]float64{1, 0, 2, -1, 0, 0, -1}, fJ1, uJ1}
+	bPI1    = &basic{[7]float64{1, 1, -3, 0, 0, 1, 1}, fUnity, uZero}
+	bPSI1   = &basic{[7]float64{1, 1, 1, 0, 0, -1, -1}, fUnity, uZero}
+	bPHI1   = &basic{[7]float64{1, 1, 2, 0, 0, 0, -1}, fUnity, uZero}
+	bTHETA1 = &basic{[7]float64{1, 2, -2, 1, 0, 0, -1}, fJ1, uJ1}
+)
+
 // term is one basic constituent raised to an integer multiple.
 type term struct {
 	b *basic
@@ -304,8 +325,9 @@ func (e nodalEntry) speed() float64 {
 	return s
 }
 
-// nodalTable covers every constituent NOAA lists for its harmonic stations'
-// standard set of 37, keyed by NOAA's spelling.
+// nodalTable covers NOAA's standard set of 37 constituents and the extended
+// set it lists for stations with strong shallow-water tides (120 at Anchorage,
+// 9455920), keyed by NOAA's spelling.
 var nodalTable = map[string]nodalEntry{
 	"M2": {{bM2, 1}}, "S2": {{bS2, 1}}, "N2": {{bN2, 1}}, "K1": {{bK1, 1}},
 	"O1": {{bO1, 1}}, "NU2": {{bNU2, 1}}, "MU2": {{bMU2, 1}}, "2N2": {{b2N2, 1}},
@@ -326,6 +348,117 @@ var nodalTable = map[string]nodalEntry{
 	"MS4":  {{bM2, 1}, {bS2, 1}},
 	"MSF":  {{bS2, 1}, {bM2, -1}},
 	"2SM2": {{bS2, 2}, {bM2, -1}},
+
+	// Extended set: six more basics (Schureman Table 2), then compounds of
+	// the basics (Schureman §§ 140-149). A compound's name gives its parents
+	// and NOAA's published speed fixes their signs: a parent is subtracted
+	// where the species number requires it, as S2 is in MNS2 = M2 + N2 − S2.
+	"SIGMA1": {{bSIGMA1, 1}}, "CHI1": {{bCHI1, 1}}, "THETA1": {{bTHETA1, 1}},
+	"TK1": {{bPI1, 1}}, "RP1": {{bPSI1, 1}}, "KP1": {{bPHI1, 1}},
+
+	// Diurnal.
+	"MP1":  {{bM2, 1}, {bP1, -1}},
+	"2PO1": {{bP1, 2}, {bO1, -1}},
+	"SO1":  {{bS2, 1}, {bO1, -1}},
+
+	// Semidiurnal.
+	"OO2":    {{bO1, 1}, {bQ1, 1}}, // NOAA's speed is O1 + Q1, not 2·O1; f and u are the same either way
+	"OP2":    {{bO1, 1}, {bP1, 1}},
+	"KJ2":    {{bK1, 1}, {bJ1, 1}},
+	"2NS2":   {{bN2, 2}, {bS2, -1}},
+	"MNS2":   {{bM2, 1}, {bN2, 1}, {bS2, -1}},
+	"MSN2":   {{bM2, 1}, {bS2, 1}, {bN2, -1}},
+	"MKS2":   {{bM2, 1}, {bK2, 1}, {bS2, -1}},
+	"SKM2":   {{bS2, 1}, {bK2, 1}, {bM2, -1}},
+	"MLN2S2": {{bM2, 1}, {bL2, 1}, {bN2, 1}, {bS2, -2}},
+	"2ML2S2": {{bM2, 2}, {bL2, 1}, {bS2, -2}},
+	"2MS2K2": {{bM2, 2}, {bS2, 1}, {bK2, -2}},
+	"MKL2S2": {{bM2, 1}, {bK2, 1}, {bL2, 1}, {bS2, -2}},
+	"M2KS2":  {{bM2, 1}, {bK2, 2}, {bS2, -2}},
+	"2SNMK2": {{bS2, 2}, {bN2, 1}, {bM2, -1}, {bK2, -1}},
+	"2KMSN2": {{bK2, 2}, {bM2, 1}, {bS2, -1}, {bN2, -1}},
+
+	// Terdiurnal.
+	"NO3": {{bN2, 1}, {bO1, 1}},
+	"SO3": {{bS2, 1}, {bO1, 1}},
+	"SK3": {{bS2, 1}, {bK1, 1}},
+
+	// Quarter-diurnal.
+	"N4":    {{bN2, 2}},
+	"3MS4":  {{bM2, 3}, {bS2, -1}},
+	"2MLS4": {{bM2, 2}, {bL2, 1}, {bS2, -1}},
+	"SN4":   {{bS2, 1}, {bN2, 1}},
+	"ML4":   {{bM2, 1}, {bL2, 1}},
+	"MK4":   {{bM2, 1}, {bK2, 1}},
+	"SL4":   {{bS2, 1}, {bL2, 1}},
+
+	// Fifth-diurnal.
+	"MNO5": {{bM2, 1}, {bN2, 1}, {bO1, 1}},
+	"2MO5": {{bM2, 2}, {bO1, 1}},
+	"3MP5": {{bM2, 3}, {bP1, -1}},
+	"MNK5": {{bM2, 1}, {bN2, 1}, {bK1, 1}},
+	"2MP5": {{bM2, 2}, {bP1, 1}},
+	"2MK5": {{bM2, 2}, {bK1, 1}},
+	"MSK5": {{bM2, 1}, {bS2, 1}, {bK1, 1}},
+	// K2 + K1 + M2, not 3·K1 + M2: the speeds are equal, but each K1 carries
+	// −90°, so the two arguments differ by 180°. NOAA's Anchorage predictions
+	// follow K2 + K1 + M2 (see extended_test.go).
+	"3KM5": {{bK2, 1}, {bK1, 1}, {bM2, 1}},
+
+	// Sixth-diurnal.
+	"2NMLS6": {{bN2, 2}, {bM2, 1}, {bL2, 1}, {bS2, -1}},
+	"2NM6":   {{bN2, 2}, {bM2, 1}},
+	"2MLNS6": {{bM2, 2}, {bL2, 1}, {bN2, 1}, {bS2, -1}},
+	"2MN6":   {{bM2, 2}, {bN2, 1}},
+	"3MLS6":  {{bM2, 3}, {bL2, 1}, {bS2, -1}},
+	"MSN6":   {{bM2, 1}, {bS2, 1}, {bN2, 1}},
+	"2ML6":   {{bM2, 2}, {bL2, 1}},
+	"2MS6":   {{bM2, 2}, {bS2, 1}},
+	"2MK6":   {{bM2, 2}, {bK2, 1}},
+	"MSL6":   {{bM2, 1}, {bS2, 1}, {bL2, 1}},
+	"2SM6":   {{bS2, 2}, {bM2, 1}},
+	"MSK6":   {{bM2, 1}, {bS2, 1}, {bK2, 1}},
+
+	// Seventh-diurnal.
+	"2MNO7": {{bM2, 2}, {bN2, 1}, {bO1, 1}},
+	"2NMK7": {{bN2, 2}, {bM2, 1}, {bK1, 1}},
+	"2MSO7": {{bM2, 2}, {bS2, 1}, {bO1, 1}},
+	"MSKO7": {{bM2, 1}, {bS2, 1}, {bK2, 1}, {bO1, 1}},
+
+	// Eighth-diurnal.
+	"2MN8":  {{bM2, 2}, {bN2, 2}}, // 2(MN)8 in the literature
+	"3MN8":  {{bM2, 3}, {bN2, 1}},
+	"4MLS8": {{bM2, 4}, {bL2, 1}, {bS2, -1}},
+	"2MSN8": {{bM2, 2}, {bS2, 1}, {bN2, 1}},
+	"3ML8":  {{bM2, 3}, {bL2, 1}},
+	"3MS8":  {{bM2, 3}, {bS2, 1}},
+	"3MK8":  {{bM2, 3}, {bK2, 1}},
+	"2MSL8": {{bM2, 2}, {bS2, 1}, {bL2, 1}},
+	"2MS8":  {{bM2, 2}, {bS2, 2}}, // 2(MS)8 in the literature
+	"2MSK8": {{bM2, 2}, {bS2, 1}, {bK2, 1}},
+
+	// Ninth-diurnal.
+	"2M2NK9": {{bM2, 2}, {bN2, 2}, {bK1, 1}},
+	"3MNK9":  {{bM2, 3}, {bN2, 1}, {bK1, 1}},
+	"4MK9":   {{bM2, 4}, {bK1, 1}},
+	"3MSK9":  {{bM2, 3}, {bS2, 1}, {bK1, 1}},
+
+	// Tenth-diurnal.
+	"4MN10":  {{bM2, 4}, {bN2, 1}},
+	"M10":    {{bM2, 5}},
+	"3MNS10": {{bM2, 3}, {bN2, 1}, {bS2, 1}},
+	"4MS10":  {{bM2, 4}, {bS2, 1}},
+	"3MSL10": {{bM2, 3}, {bS2, 1}, {bL2, 1}},
+	"3M2S10": {{bM2, 3}, {bS2, 2}},
+
+	// Eleventh-diurnal.
+	"4MSK11": {{bM2, 4}, {bS2, 1}, {bK1, 1}},
+
+	// Twelfth-diurnal.
+	"4MNS12": {{bM2, 4}, {bN2, 1}, {bS2, 1}},
+	"5MS12":  {{bM2, 5}, {bS2, 1}},
+	"4MSL12": {{bM2, 4}, {bS2, 1}, {bL2, 1}},
+	"4M2S12": {{bM2, 4}, {bS2, 2}},
 }
 
 // yearArgs holds, for one constituent and one year, V0+u in degrees and f.

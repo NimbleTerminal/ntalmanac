@@ -55,11 +55,10 @@ func loadNOAAPredictions(t *testing.T, name string) []noaaPrediction {
 	return out
 }
 
-// compareNOAA returns the RMS and maximum absolute error of Stamford().Height
-// in MLLW against the NOAA rows, and the time of the maximum error.
-func compareNOAA(t *testing.T, rows []noaaPrediction) (rms, maxErr float64, at time.Time) {
+// compareNOAA returns the RMS and maximum absolute error of s.Height in MLLW
+// against the NOAA rows, and the time of the maximum error.
+func compareNOAA(t *testing.T, s *Station, rows []noaaPrediction) (rms, maxErr float64, at time.Time) {
 	t.Helper()
-	s := Stamford()
 	var sum float64
 	for _, r := range rows {
 		h, err := s.Height(r.T, "MLLW")
@@ -77,15 +76,21 @@ func compareNOAA(t *testing.T, rows []noaaPrediction) (rms, maxErr float64, at t
 
 func TestHeightMatchesNOAA6Min(t *testing.T) {
 	for _, name := range []string{"6min-2026-01.json", "6min-2026-06.json"} {
-		rows := loadNOAAPredictions(t, name)
-		rms, maxErr, at := compareNOAA(t, rows)
-		t.Logf("%s: %d rows, RMS %.4f m, max %.4f m at %s", name, len(rows), rms, maxErr, at.Format(time.RFC3339))
-		if rms > 0.03 {
-			t.Errorf("%s: RMS %.4f m > 0.03 m", name, rms)
-		}
-		if maxErr > 0.06 {
-			t.Errorf("%s: max |err| %.4f m > 0.06 m at %s", name, maxErr, at.Format(time.RFC3339))
-		}
+		checkHeights6Min(t, Stamford(), loadNOAAPredictions(t, name), name)
+	}
+}
+
+// checkHeights6Min checks s.Height against NOAA 6-minute rows: RMS error
+// <= 0.03 m and maximum <= 0.06 m (spec accuracy).
+func checkHeights6Min(t *testing.T, s *Station, rows []noaaPrediction, name string) {
+	t.Helper()
+	rms, maxErr, at := compareNOAA(t, s, rows)
+	t.Logf("%s: %d rows, RMS %.4f m, max %.4f m at %s", name, len(rows), rms, maxErr, at.Format(time.RFC3339))
+	if rms > 0.03 {
+		t.Errorf("%s: RMS %.4f m > 0.03 m", name, rms)
+	}
+	if maxErr > 0.06 {
+		t.Errorf("%s: max |err| %.4f m > 0.06 m at %s", name, maxErr, at.Format(time.RFC3339))
 	}
 }
 
@@ -94,7 +99,7 @@ func TestHeightMatchesNOAA6Min(t *testing.T) {
 // curve is flat, so that rounding costs well under a millimeter.
 func testHiLoHeights(t *testing.T, name string) {
 	rows := loadNOAAPredictions(t, name)
-	rms, maxErr, at := compareNOAA(t, rows)
+	rms, maxErr, at := compareNOAA(t, Stamford(), rows)
 	t.Logf("%s: %d extremes, RMS %.4f m, max %.4f m at %s", name, len(rows), rms, maxErr, at.Format(time.RFC3339))
 	if maxErr > 0.03 {
 		t.Errorf("%s: max |err| %.4f m > 0.03 m at %s", name, maxErr, at.Format(time.RFC3339))
@@ -202,11 +207,16 @@ func TestHeightErrors(t *testing.T) {
 // Every NOAA constituent at Stamford is in the nodal table, and the speed
 // implied by its Doodson numbers matches NOAA's published speed. This catches
 // a wrong row in the table even where the amplitude is too small to show in
-// the NOAA comparison. NOAA publishes speeds at float32 precision (M6 is
-// 86.95232, not 3×M2 = 86.9523127) printed to at most 7 decimals, so allow
-// two float32 ulps or 1e-7 °/h, whichever is larger.
-func TestNodalTableSpeeds(t *testing.T) {
-	for _, c := range Stamford().Constituents {
+// the NOAA comparison.
+func TestNodalTableSpeeds(t *testing.T) { checkTableSpeeds(t, Stamford()) }
+
+// checkTableSpeeds checks every constituent of s against the nodal table's
+// speed. NOAA publishes speeds at float32 precision (M6 is 86.95232, not
+// 3×M2 = 86.9523127) printed to at most 7 decimals, so it allows two float32
+// ulps or 1e-7 °/h, whichever is larger.
+func checkTableSpeeds(t *testing.T, s *Station) {
+	t.Helper()
+	for _, c := range s.Constituents {
 		n, ok := nodalTable[c.Name]
 		if !ok {
 			t.Errorf("%s: not in nodal table", c.Name)
