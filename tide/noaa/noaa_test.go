@@ -125,6 +125,35 @@ func TestAnchorageInPack(t *testing.T) {
 	}
 }
 
+// stamfordFromJSON builds station 8469198 from the pinned NOAA JSON in
+// ../testdata/stations/8469198, as cmd/ntstations builds it for the pack.
+func stamfordFromJSON(t *testing.T) *tide.Station {
+	t.Helper()
+	read := func(name string) []byte {
+		t.Helper()
+		b, err := os.ReadFile("../testdata/stations/8469198/" + name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return b
+	}
+	s, err := tide.ParseNOAA(read("harcon.json"), read("datums.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	infos, err := tide.ParseNOAAStations(read("station.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(infos) != 1 {
+		t.Fatalf("station.json lists %d stations, want 1", len(infos))
+	}
+	if err := s.ApplyInfo(infos[0]); err != nil {
+		t.Fatal(err)
+	}
+	return s
+}
+
 // TestStamfordMatchesJSON checks that the pack's Stamford is the station the
 // pinned NOAA JSON gives: metadata, position to 1e-7°, every constituent and
 // every datum exactly, but LAT and HAT, which the pack rounds to the
@@ -134,7 +163,7 @@ func TestStamfordMatchesJSON(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := tide.Stamford()
+	want := stamfordFromJSON(t)
 	if got.ID != want.ID || got.Name != want.Name || got.Region != want.Region {
 		t.Errorf("id, name, state = %q, %q, %q; want %q, %q, %q", got.ID, got.Name, got.Region, want.ID, want.Name, want.Region)
 	}

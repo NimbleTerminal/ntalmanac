@@ -16,8 +16,18 @@ import (
 	"nimbleterminal.dev/ntalmanac/tide"
 )
 
+// mustNewModel returns newModel's model, failing the test on its error.
+func mustNewModel(t *testing.T) *model {
+	t.Helper()
+	m, err := newModel()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return m
+}
+
 func TestDrawAndModelTransitions(t *testing.T) {
-	m := newModel()
+	m := mustNewModel(t)
 	m.Update(tea.WindowSizeMsg{Width: 100, Height: 30})
 	if m.View().MouseMode != tea.MouseModeCellMotion {
 		t.Fatalf("expected MouseModeCellMotion, got %v", m.View().MouseMode)
@@ -93,7 +103,7 @@ func TestDrawAndModelTransitions(t *testing.T) {
 
 // Event times are rounded to the minute, as the CLI and NOAA print them, not truncated.
 func TestEventClockRounds(t *testing.T) {
-	m := newModel()
+	m := mustNewModel(t)
 	for _, c := range []struct {
 		sec  int
 		want string

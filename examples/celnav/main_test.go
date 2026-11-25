@@ -13,8 +13,18 @@ import (
 	"nimbleterminal.dev/ntalmanac/astro"
 )
 
+// mustNewModel returns newModel's model, failing the test on its error.
+func mustNewModel(t *testing.T) *model {
+	t.Helper()
+	m, err := newModel()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return m
+}
+
 func TestCelNavTriadAndControls(t *testing.T) {
-	m := newModel()
+	m := mustNewModel(t)
 	m.Update(tea.WindowSizeMsg{Width: 110, Height: 32})
 	if m.View().MouseMode != tea.MouseModeCellMotion {
 		t.Fatalf("expected MouseModeCellMotion, got %v", m.View().MouseMode)
@@ -77,7 +87,7 @@ func renderedRow(t *testing.T, m *model, text string) int {
 // on a narrow terminal and pushes everything below it down.
 func TestCelNavClickRowsFollowLayout(t *testing.T) {
 	for _, width := range []int{80, 110, 126, 140, 200} {
-		m := newModel()
+		m := mustNewModel(t)
 		m.Update(tea.WindowSizeMsg{Width: width, Height: 32})
 		m.playing = false
 		sights, _, _ := m.computeSights()

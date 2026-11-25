@@ -8,6 +8,7 @@ package main
 import (
 	"fmt"
 	"math"
+	"os"
 	"sort"
 	"strings"
 	"time"
@@ -19,6 +20,7 @@ import (
 	"nimbleterminal.dev/ntalmanac/astro"
 	"nimbleterminal.dev/ntalmanac/examples/internal/demohelp"
 	"nimbleterminal.dev/ntalmanac/tide"
+	"nimbleterminal.dev/ntalmanac/tide/noaa"
 )
 
 const (
@@ -60,12 +62,17 @@ var (
 	stBorder = lipgloss.NewStyle().Border(lipgloss.RoundedBorder()).BorderForeground(lipgloss.Color("#303c4e")).Padding(0, 1)
 )
 
-func newModel() *model {
+// newModel returns the workbench at Stamford Harbor (NOAA 8469198) from the embedded pack, or the
+// error loading it.
+func newModel() (*model, error) {
 	loc, err := time.LoadLocation("America/New_York")
 	if err != nil {
 		loc = time.UTC
 	}
-	st := tide.Stamford()
+	st, err := noaa.Station("8469198")
+	if err != nil {
+		return nil, err
+	}
 	day := time.Date(2026, 6, 12, 12, 0, 0, 0, loc)
 	ev := astro.SunEvents(day, loc, st.Lat, st.Lon)
 	start := ev.CivilDusk
@@ -79,7 +86,7 @@ func newModel() *model {
 		playing: true,
 		width:   100,
 		height:  30,
-	}
+	}, nil
 }
 
 func tick() tea.Cmd {
@@ -448,5 +455,10 @@ func (m *model) render() (string, layout) {
 }
 
 func main() {
-	demohelp.Main(newModel())
+	m, err := newModel()
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
+	demohelp.Main(m)
 }

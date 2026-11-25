@@ -31,7 +31,7 @@ func TestMain(m *testing.M) {
 
 const (
 	stamfordID  = "8469198"
-	stamfordDir = "../../tide/stations/8469198" // Stamford's real NOAA payloads
+	stamfordDir = "../../tide/testdata/stations/8469198" // Stamford's real NOAA payloads
 	// Narragansett Pier's real NOAA payloads: constants, but no datums.
 	narragansettDir = "../../tide/testdata/stations/8454658"
 	// apiPath is the fake mdapi root, so the tests also check that every URL

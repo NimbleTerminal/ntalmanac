@@ -130,7 +130,7 @@ func TestParseNOAAErrors(t *testing.T) {
 	}
 
 	// A payload without a "datums" key is not a datums payload at all.
-	harcon, err := stationFS.ReadFile("stations/8469198/harcon.json")
+	harcon, err := os.ReadFile(stamfordDir + "/harcon.json")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -261,11 +261,11 @@ func TestStamfordIsCopy(t *testing.T) {
 }
 
 func TestParseNOAAFields(t *testing.T) {
-	harcon, err := stationFS.ReadFile("stations/8469198/harcon.json")
+	harcon, err := os.ReadFile(stamfordDir + "/harcon.json")
 	if err != nil {
 		t.Fatal(err)
 	}
-	datums, err := stationFS.ReadFile("stations/8469198/datums.json")
+	datums, err := os.ReadFile(stamfordDir + "/datums.json")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -415,7 +415,7 @@ func TestParseNOAABadValues(t *testing.T) {
 }
 
 func TestParseNOAAStations(t *testing.T) {
-	data, err := stationFS.ReadFile("stations/8469198/station.json")
+	data, err := os.ReadFile(stamfordDir + "/station.json")
 	if err != nil {
 		t.Fatal(err)
 	}

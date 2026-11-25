@@ -7,6 +7,7 @@ package main
 import (
 	"fmt"
 	"math"
+	"os"
 	"strings"
 	"time"
 	_ "time/tzdata"
@@ -17,6 +18,7 @@ import (
 	"nimbleterminal.dev/ntalmanac/astro"
 	"nimbleterminal.dev/ntalmanac/examples/internal/demohelp"
 	"nimbleterminal.dev/ntalmanac/tide"
+	"nimbleterminal.dev/ntalmanac/tide/noaa"
 	picture "nimbleterminal.dev/ntpicture"
 )
 
@@ -67,13 +69,19 @@ var (
 	styleDim  = lipgloss.NewStyle().Foreground(lipgloss.Color("#8b9bb0"))
 )
 
-func newModel() *model {
+// newModel returns the chart for Stamford Harbor (NOAA 8469198) from the embedded pack, or the
+// error loading it.
+func newModel() (*model, error) {
 	loc, err := time.LoadLocation("America/New_York")
 	if err != nil {
 		loc = time.UTC
 	}
+	st, err := noaa.Station("8469198")
+	if err != nil {
+		return nil, err
+	}
 	return &model{
-		station:     tide.Stamford(),
+		station:     st,
 		loc:         loc,
 		at:          time.Date(2026, 6, 12, 15, 27, 0, 0, loc),
 		playing:     true,
@@ -89,7 +97,7 @@ func newModel() *model {
 				KittyMedium:     picture.KittyMediumSharedMemory,
 			},
 		}),
-	}
+	}, nil
 }
 
 func tick() tea.Cmd {
@@ -400,5 +408,10 @@ func (m *model) View() tea.View {
 }
 
 func main() {
-	demohelp.Main(newModel())
+	m, err := newModel()
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
+	demohelp.Main(m)
 }

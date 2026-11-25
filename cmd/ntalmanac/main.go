@@ -1,7 +1,10 @@
 // Copyright (c) 2026 Neomantra Corp.
 
 // Command ntalmanac prints a day table of high and low tides, sun times and moon phase for a NOAA
-// station. Times are America/New_York. Not for navigation.
+// harmonic tide station: one from the embedded pack of NOAA's harmonic stations (-station, default
+// 8469198 Stamford Harbor, CT), or one loaded from NOAA's payloads (-harcon and -datums). Times, the
+// days, -date and -at are in the system time zone, or the one -tz names; when that is not the
+// station's own zone, each day's header names it. Not for navigation.
 package main
 
 import (
@@ -15,29 +18,26 @@ import (
 
 	"nimbleterminal.dev/ntalmanac/astro"
 	"nimbleterminal.dev/ntalmanac/tide"
+	"nimbleterminal.dev/ntalmanac/tide/noaa"
 )
 
-const embeddedStation = "8469198"
+const defaultStation = "8469198" // Stamford Harbor, CT
 
 func main() {
-	os.Exit(run(os.Args[1:], os.Stdout, os.Stderr, time.Now))
+	os.Exit(run(os.Args[1:], os.Stdout, os.Stderr, time.Now, time.Local))
 }
 
-// run is the testable body of main. now supplies the default -date.
-func run(args []string, stdout, stderr io.Writer, now func() time.Time) int {
-	loc, err := time.LoadLocation("America/New_York")
-	if err != nil {
-		fmt.Fprintf(stderr, "ntalmanac: %v\n", err)
-		return 1
-	}
-
+// run is the testable body of main. now supplies the default -date, and local is the system time
+// zone, which -tz overrides.
+func run(args []string, stdout, stderr io.Writer, now func() time.Time, local *time.Location) int {
 	fs := flag.NewFlagSet("ntalmanac", flag.ContinueOnError)
 	fs.SetOutput(stderr)
-	stationID := fs.String("station", embeddedStation, "NOAA station id (only "+embeddedStation+" Stamford Harbor is built in; use -harcon and -datums for others)")
-	date := fs.String("date", "", "first day, YYYY-MM-DD in America/New_York (default today)")
-	atClock := fs.String("at", "", "local clock time HH:MM on each printed day for a celestial sight table (Aries, planets, navigational stars)")
+	stationID := fs.String("station", defaultStation, "NOAA harmonic tide station id, from the embedded pack (use -harcon and -datums for a station outside it)")
+	tz := fs.String("tz", "", "IANA time zone for times, the days, -date and -at, such as America/New_York (default the system time zone)")
+	date := fs.String("date", "", "first day, YYYY-MM-DD in the display time zone (default today)")
+	atClock := fs.String("at", "", "clock time HH:MM in the display time zone on each printed day for a celestial sight table (Aries, planets, navigational stars)")
 	days := fs.Int("days", 1, "number of days to print")
-	datum := fs.String("datum", "MLLW", "NOAA datum for heights")
+	datum := fs.String("datum", "", "NOAA datum for heights (default MLLW, or MSL at a station NOAA publishes no datums for)")
 	harconFile := fs.String("harcon", "", "NOAA harcon.json?units=metric for a custom station (requires -datums)")
 	datumsFile := fs.String("datums", "", "NOAA datums.json?units=metric for a custom station (requires -harcon)")
 	lat := fs.Float64("lat", 0, "station latitude, degrees north, for sun and moon (custom stations; harcon payloads usually lack it)")
@@ -50,6 +50,10 @@ func run(args []string, stdout, stderr io.Writer, now func() time.Time) int {
 	}
 	set := map[string]bool{}
 	fs.Visit(func(f *flag.Flag) { set[f.Name] = true })
+	if set["station"] && (set["harcon"] || set["datums"]) {
+		fmt.Fprintln(stderr, "ntalmanac: -station names a pack station and -harcon with -datums a custom one; give one or the other")
+		return 2
+	}
 	if set["lat"] != set["lon"] {
 		fmt.Fprintln(stderr, "ntalmanac: -lat and -lon must be given together")
 		return 2
@@ -72,10 +76,18 @@ func run(args []string, stdout, stderr io.Writer, now func() time.Time) int {
 		fmt.Fprintf(stderr, "ntalmanac: -days must be at least 1, got %d\n", *days)
 		return 2
 	}
+	loc := local
+	var err error
+	if *tz != "" {
+		if loc, err = time.LoadLocation(*tz); err != nil {
+			fmt.Fprintf(stderr, "ntalmanac: bad -tz %q: %v\n", *tz, err)
+			return 2
+		}
+	}
 
 	var st *tide.Station
-	switch {
-	case *harconFile != "" || *datumsFile != "":
+	custom := *harconFile != "" || *datumsFile != ""
+	if custom {
 		if *harconFile == "" || *datumsFile == "" {
 			fmt.Fprintln(stderr, "ntalmanac: -harcon and -datums must be given together")
 			return 2
@@ -97,31 +109,41 @@ func run(args []string, stdout, stderr io.Writer, now func() time.Time) int {
 		if set["lat"] {
 			st.Lat, st.Lon = *lat, *lon
 		}
-	case *stationID == embeddedStation:
-		st = tide.Stamford()
-	default:
-		fmt.Fprintf(stderr, "ntalmanac: station %s is not built in (only %s); download its harcon.json and datums.json (units=metric) and pass -harcon and -datums\n", *stationID, embeddedStation)
+	} else if st, err = noaa.Station(*stationID); err != nil {
+		if inPack(*stationID) { // listed, but its record would not decode
+			fmt.Fprintf(stderr, "ntalmanac: %v\n", err)
+		} else {
+			fmt.Fprintf(stderr, "ntalmanac: station %q is not in the embedded NOAA pack (%v); for a station outside it, download its harcon.json and datums.json (units=metric) and pass -harcon and -datums\n", *stationID, err)
+		}
 		return 1
 	}
 
-	if *datum == "" {
-		*datum = tide.MLLW // the library's default; name it in the header
+	switch {
+	case !set["datum"]:
+		*datum = st.DefaultDatum() // MLLW, or MSL at an MSL-only station
+	case *datum == "":
+		*datum = tide.MLLW // the library's meaning of ""; name it in the header
 	}
-	// A position is the built-in station's, one given with -lat and -lon (0, 0 included), or one
-	// the payload carried.
-	hasPos := set["lat"] || st.Lat != 0 || st.Lon != 0
+	// A position is a pack station's, one given with -lat and -lon (0, 0 included), or one the
+	// payload carried.
+	hasPos := !custom || set["lat"] || st.Lat != 0 || st.Lon != 0
 	if _, err := st.DatumOffset(*datum); err != nil {
 		fmt.Fprintf(stderr, "%v\n", err)
 		return 1
 	}
 
-	var first time.Time
+	// The first day is a calendar date, not an instant: where loc's clocks skip midnight, that
+	// date's midnight is an instant on the day before.
+	var first calDate
 	if *date == "" {
-		y, m, d := now().In(loc).Date()
-		first = time.Date(y, m, d, 0, 0, 0, 0, loc)
-	} else if first, err = time.ParseInLocation("2006-01-02", *date, loc); err != nil {
-		fmt.Fprintf(stderr, "ntalmanac: bad -date %q, want YYYY-MM-DD\n", *date)
-		return 2
+		first = dateOf(now().In(loc))
+	} else {
+		t, err := time.Parse("2006-01-02", *date)
+		if err != nil {
+			fmt.Fprintf(stderr, "ntalmanac: bad -date %q, want YYYY-MM-DD\n", *date)
+			return 2
+		}
+		first = dateOf(t)
 	}
 
 	var sightHM time.Time
@@ -137,16 +159,16 @@ func run(args []string, stdout, stderr io.Writer, now func() time.Time) int {
 		}
 	}
 
-	y, m, d := first.Date()
 	// Validate every requested sight before writing any part of a multi-day table.
 	sightAt := func(i int) time.Time {
-		return time.Date(y, m, d+i, sightHM.Hour(), sightHM.Minute(), 0, 0, loc)
+		day := first.add(i)
+		return time.Date(day.year, day.month, day.day, sightHM.Hour(), sightHM.Minute(), 0, 0, loc)
 	}
 	if hasSight {
 		for i := 0; i < *days; i++ {
-			at := sightAt(i)
-			if at.Hour() != sightHM.Hour() || at.Minute() != sightHM.Minute() {
-				fmt.Fprintf(stderr, "ntalmanac: -at %s does not exist on %s in %s\n", *atClock, at.Format("2006-01-02"), loc)
+			// time.Date moves a clock time that loc skips to another hour, or another day.
+			if at, day := sightAt(i), first.add(i); dateOf(at) != day || at.Hour() != sightHM.Hour() || at.Minute() != sightHM.Minute() {
+				fmt.Fprintf(stderr, "ntalmanac: -at %s does not exist on %s in %s\n", *atClock, day, zoneName(loc, day.start(loc)))
 				return 2
 			}
 		}
@@ -158,7 +180,7 @@ func run(args []string, stdout, stderr io.Writer, now func() time.Time) int {
 		}
 	}
 	for i := 0; i < *days; i++ {
-		day := time.Date(y, m, d+i, 0, 0, 0, 0, loc)
+		day := first.add(i)
 		if i > 0 {
 			fmt.Fprintln(stdout)
 		}
@@ -166,7 +188,7 @@ func run(args []string, stdout, stderr io.Writer, now func() time.Time) int {
 		if hasSight {
 			at = sightAt(i)
 		}
-		if err := printDay(stdout, st, day, *datum, hasPos, at); err != nil {
+		if err := printDay(stdout, st, day, loc, *datum, zoneLabel(st, !custom, day.start(loc)), hasPos, at); err != nil {
 			fmt.Fprintf(stderr, "%v\n", err)
 			return 1
 		}
@@ -174,12 +196,87 @@ func run(args []string, stdout, stderr io.Writer, now func() time.Time) int {
 	return 0
 }
 
-// printDay writes the block for the local calendar day starting at midnight day. Sun, moon and the
-// sight at (when not zero) need the station's position, so they print only when hasPos.
-func printDay(w io.Writer, st *tide.Station, day time.Time, datum string, hasPos bool, at time.Time) error {
+// calDate is a calendar date, held as numbers so that no zone's clock can move it to another day.
+type calDate struct {
+	year  int
+	month time.Month
+	day   int
+}
+
+// dateOf returns t's date in t's location.
+func dateOf(t time.Time) calDate {
+	y, m, d := t.Date()
+	return calDate{y, m, d}
+}
+
+// add returns the date n days after c.
+func (c calDate) add(n int) calDate {
+	return dateOf(time.Date(c.year, c.month, c.day+n, 12, 0, 0, 0, time.UTC))
+}
+
+// format formats c, as a time at noon UTC that day, with layout, such as "2006-01-02" or "Mon".
+func (c calDate) format(layout string) string {
+	return time.Date(c.year, c.month, c.day, 12, 0, 0, 0, time.UTC).Format(layout)
+}
+
+// String formats c as YYYY-MM-DD.
+func (c calDate) String() string { return c.format("2006-01-02") }
+
+// start returns the first instant of c in loc: its midnight, or, where loc's clocks skip midnight
+// (a daylight-saving change at 00:00), the end of that gap, which starts the zone period holding
+// c's noon. c ends where c.add(1) starts.
+func (c calDate) start(loc *time.Location) time.Time {
+	if t := time.Date(c.year, c.month, c.day, 0, 0, 0, 0, loc); dateOf(t) == c {
+		return t
+	}
+	t, _ := time.Date(c.year, c.month, c.day, 12, 0, 0, 0, loc).ZoneBounds()
+	return t
+}
+
+// inPack reports whether the embedded pack lists station id.
+func inPack(id string) bool {
+	infos := noaa.Pack().Stations()
+	i := sort.Search(len(infos), func(i int) bool { return infos[i].ID >= id })
+	return i < len(infos) && infos[i].ID == id
+}
+
+// zoneLabel returns the " · times <zone>" that ends day's header, or "" when day's zone keeps the
+// station's clock in day's year: its standard offset, the smaller of its January 1 and July 1
+// offsets, is the station's UTCOffset, and it changes offset (January 1's differs from July 1's)
+// exactly when the station ObservesDST, as NOAA publishes that flag. Only a pack station's zone is
+// known (known true); a custom station always gets the label. The zone is named as zoneName names
+// it at day.
+func zoneLabel(st *tide.Station, known bool, day time.Time) string {
 	loc := day.Location()
-	next := time.Date(day.Year(), day.Month(), day.Day()+1, 0, 0, 0, 0, loc)
-	events, err := st.Extremes(day, next, datum)
+	_, jan := time.Date(day.Year(), 1, 1, 12, 0, 0, 0, loc).Zone()
+	_, jul := time.Date(day.Year(), 7, 1, 12, 0, 0, 0, loc).Zone()
+	if known && time.Duration(min(jan, jul))*time.Second == st.UTCOffset && (jan != jul) == st.ObservesDST {
+		return ""
+	}
+	return " · times " + zoneName(loc, day)
+}
+
+// zoneName is how the CLI names loc to the user at instant t: by its name, such as
+// America/New_York, except for the system zone Go names "Local" (read from /etc/localtime with TZ
+// unset), which it names by its abbreviation and UTC offset at t, such as "EST (UTC-05:00)".
+func zoneName(loc *time.Location, t time.Time) string {
+	if loc.String() != "Local" {
+		return loc.String()
+	}
+	abbr, off := t.In(loc).Zone()
+	sign := '+'
+	if off < 0 {
+		sign, off = '-', -off
+	}
+	return fmt.Sprintf("%s (UTC%c%02d:%02d)", abbr, sign, off/3600, off%3600/60)
+}
+
+// printDay writes the block for calendar day day in loc, from its first instant to the next day's.
+// zone ends the header (see zoneLabel). Sun, moon and the sight at (when not zero) need the
+// station's position, so they print only when hasPos.
+func printDay(w io.Writer, st *tide.Station, day calDate, loc *time.Location, datum, zone string, hasPos bool, at time.Time) error {
+	start := day.start(loc)
+	events, err := st.Extremes(start, day.add(1).start(loc), datum)
 	if err != nil {
 		return err
 	}
@@ -191,7 +288,7 @@ func printDay(w io.Writer, st *tide.Station, day time.Time, datum string, hasPos
 	if st.ID != "" {
 		name += " (" + st.ID + ")"
 	}
-	fmt.Fprintf(w, "%s · %s (%s) · heights m above %s\n", name, day.Format("2006-01-02"), day.Format("Mon"), datum)
+	fmt.Fprintf(w, "%s · %s (%s) · heights m above %s%s\n", name, day, day.format("Mon"), datum, zone)
 	for _, e := range events {
 		fmt.Fprintf(w, "  %s  %-4s %5.2f\n", minute(e.Time, loc), e.Kind, e.Height)
 	}
@@ -199,13 +296,13 @@ func printDay(w io.Writer, st *tide.Station, day time.Time, datum string, hasPos
 	if !hasPos {
 		return nil // no position, no sky
 	}
-	sun := astro.SunEvents(day, loc, st.Lat, st.Lon)
+	sun := astro.SunEvents(start, loc, st.Lat, st.Lon)
 	fmt.Fprintf(w, "  sunrise %s  sunset %s  civil %s–%s\n",
 		clock(sun.Rise, sun.HasRise, loc), clock(sun.Set, sun.HasSet, loc),
 		clock(sun.CivilDawn, !sun.CivilDawn.IsZero(), loc), clock(sun.CivilDusk, !sun.CivilDusk.IsZero(), loc))
 
-	moon := astro.MoonEvents(day, loc, st.Lat, st.Lon)
-	noon := time.Date(day.Year(), day.Month(), day.Day(), 12, 0, 0, 0, loc)
+	moon := astro.MoonEvents(start, loc, st.Lat, st.Lon)
+	noon := time.Date(day.year, day.month, day.day, 12, 0, 0, 0, loc)
 	ph := astro.MoonPhase(noon)
 	fmt.Fprintf(w, "  moon: %s %.0f%%  rise %s  set %s\n", ph.Name, ph.Illumination*100,
 		clock(moon.Rise, moon.HasRise, loc), clock(moon.Set, moon.HasSet, loc))

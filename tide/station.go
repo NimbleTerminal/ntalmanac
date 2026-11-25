@@ -200,7 +200,7 @@ var stationIDRe = regexp.MustCompile(`/stations/([^/.]+)[/.]`)
 // station, the IDs must match. Amplitude and phase_GMT must be non-null.
 // Name, Lat and Lon are filled only
 // if the harcon payload carries them (the real ones currently do not;
-// Stamford() adds them from the station metadata).
+// ParseNOAAStations and ApplyInfo add them from the station metadata).
 // Constituent names are kept exactly as NOAA spells them; a name that is
 // empty, repeated, or not one this package can predict is an error.
 //
@@ -376,15 +376,4 @@ func (s *Station) datumNames() []string {
 	}
 	sort.Strings(names)
 	return names
-}
-
-// clone returns a deep copy of s.
-func (s *Station) clone() *Station {
-	c := *s
-	c.Datums = make(map[string]float64, len(s.Datums))
-	for k, v := range s.Datums {
-		c.Datums[k] = v
-	}
-	c.Constituents = append([]Constituent(nil), s.Constituents...)
-	return &c
 }

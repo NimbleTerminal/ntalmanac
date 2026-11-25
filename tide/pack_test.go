@@ -27,6 +27,17 @@ func packTestStations() []*Station {
 	return []*Station{stamford, second}
 }
 
+// clone returns a deep copy of s.
+func (s *Station) clone() *Station {
+	c := *s
+	c.Datums = make(map[string]float64, len(s.Datums))
+	for k, v := range s.Datums {
+		c.Datums[k] = v
+	}
+	c.Constituents = append([]Constituent(nil), s.Constituents...)
+	return &c
+}
+
 func encodeTestPack(t *testing.T, stations []*Station) []byte {
 	t.Helper()
 	data, err := EncodePack(stations, testPackSource)

@@ -4,6 +4,7 @@ package tide
 
 import (
 	"math"
+	"os"
 	"testing"
 	"time"
 )
@@ -12,11 +13,11 @@ import (
 // It never panics, and any accepted Station has finite MSL/datums, positive
 // constituent speeds, and produces finite heights and ordered extremes.
 func FuzzParseNOAA(f *testing.F) {
-	harcon, err := stationFS.ReadFile("stations/8469198/harcon.json")
+	harcon, err := os.ReadFile(stamfordDir + "/harcon.json")
 	if err != nil {
 		f.Fatal(err)
 	}
-	datums, err := stationFS.ReadFile("stations/8469198/datums.json")
+	datums, err := os.ReadFile(stamfordDir + "/datums.json")
 	if err != nil {
 		f.Fatal(err)
 	}

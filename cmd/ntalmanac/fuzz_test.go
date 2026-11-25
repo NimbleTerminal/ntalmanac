@@ -18,6 +18,8 @@ func FuzzCLI(f *testing.F) {
 	f.Add("-days\x002\x00-datum\x00NAVD88")
 	f.Add("-days=2")
 	f.Add("-station\x009999999")
+	f.Add("-station\x001612340")
+	f.Add("-tz\x00Pacific/Honolulu")
 	f.Add("-bogus")
 
 	now := func() time.Time { return time.Date(2026, 6, 12, 16, 0, 0, 0, time.UTC) }
@@ -45,7 +47,7 @@ func FuzzCLI(f *testing.F) {
 			}
 		}
 		var so, se bytes.Buffer
-		code := run(args, &so, &se, now)
+		code := run(args, &so, &se, now, time.UTC)
 		if code != 0 && code != 1 && code != 2 {
 			t.Fatalf("unexpected exit code %d for args %q", code, args)
 		}
