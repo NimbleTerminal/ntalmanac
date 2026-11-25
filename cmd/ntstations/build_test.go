@@ -32,6 +32,8 @@ func TestMain(m *testing.M) {
 const (
 	stamfordID  = "8469198"
 	stamfordDir = "../../tide/stations/8469198" // Stamford's real NOAA payloads
+	// Narragansett Pier's real NOAA payloads: constants, but no datums.
+	narragansettDir = "../../tide/testdata/stations/8454658"
 	// apiPath is the fake mdapi root, so the tests also check that every URL
 	// is built under base rather than at the host root.
 	apiPath = "/mdapi/prod/webapi"
@@ -342,6 +344,58 @@ func TestBuildListEntries(t *testing.T) {
 	}
 	if n := f.hits[apiPath+"/stations/8000001/harcon.json?units=metric"]; n != 0 {
 		t.Errorf("fetched the harcon of a station the list made unusable %d times, want 0", n)
+	}
+}
+
+// TestBuildMSLOnly checks that a station whose datums payload is all nulls, as
+// NOAA serves Narragansett Pier's, is packed with MSL as its only level and
+// listed as such in SOURCE.md, and that one with levels but no MSL is skipped.
+func TestBuildMSLOnly(t *testing.T) {
+	narragansett := fakeStation{
+		id:     "8454658",
+		entry:  []byte(`{"id":"8454658","name":"NARRAGANSETT PIER","state":"RI","lat":41.4217,"lng":-71.455,"timezonecorr":-5,"observedst":true}`),
+		harcon: readFile(t, filepath.Join(narragansettDir, "harcon.json")),
+		datums: readFile(t, filepath.Join(narragansettDir, "datums.json")),
+	}
+	noMSL := stamfordAs(t, "8000004")
+	noMSL.datums = editJSON(t, noMSL.datums, func(m map[string]any) {
+		var kept []any
+		for _, d := range m["datums"].([]any) {
+			if n := d.(map[string]any)["name"]; n == tide.STND || n == tide.MHHW || n == tide.MHW {
+				kept = append(kept, d)
+			}
+		}
+		m["datums"] = kept
+	})
+	f := newFakeNOAA(t, []fakeStation{stamfordAs(t, stamfordID), narragansett, noMSL})
+	r, err := build(context.Background(), f.srv.Client(), f.base, nil, options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	var packed []string
+	for _, s := range r.Stations {
+		packed = append(packed, s.ID)
+	}
+	if want := []string{"8454658", stamfordID}; !reflect.DeepEqual(packed, want) {
+		t.Fatalf("packed %v, want %v (skipped %+v)", packed, want, r.Skipped)
+	}
+	if s := r.Stations[0]; !reflect.DeepEqual(s.Datums, map[string]float64{tide.MSL: 0}) || s.Name != "NARRAGANSETT PIER" || s.Region != "RI" {
+		t.Errorf("station 8454658 = %q %q with datums %v, want NARRAGANSETT PIER, RI, with MSL 0 only", s.Name, s.Region, s.Datums)
+	}
+	if len(r.Skipped) != 1 || r.Skipped[0].ID != "8000004" || !strings.Contains(r.Skipped[0].Reason, `no "MSL" datum`) {
+		t.Errorf("skipped %+v, want only 8000004 for having no MSL", r.Skipped)
+	}
+
+	md := sourceMarkdown(r, "base", time.Date(2026, 11, 24, 0, 0, 0, 0, time.UTC), "sha")
+	for _, want := range []string{
+		"- Packed: 2\n  - MSL-only (no published datums): 1\n- Skipped: 1\n",
+		"## Stations without published datums\n",
+		"| ID | Name | State |\n|---|---|---|\n| 8454658 | NARRAGANSETT PIER | RI |\n\n## Skipped stations\n",
+	} {
+		if !strings.Contains(md, want) {
+			t.Errorf("SOURCE.md lacks %q\n%s", want, md)
+		}
 	}
 }
 
@@ -769,6 +823,7 @@ func TestPlausible(t *testing.T) {
 		{"Stamford", parseStamford(t), ""},
 		{"MLW below MLLW and MHHW below MHW", nearlyEqual, ""},
 		{"missing levels are passed over", &tide.Station{Datums: levels{tide.MLLW: 1, tide.MSL: 2, tide.MHHW: 3}, Constituents: m2}, ""},
+		{"MSL-only", &tide.Station{Datums: levels{tide.MSL: 0}, Constituents: m2}, ""},
 		{"equal levels", &tide.Station{Datums: levels{tide.MLLW: 1, tide.MLW: 1, tide.MSL: 1, tide.MHW: 1, tide.MHHW: 1}, Constituents: m2}, ""},
 		{"other bases are not checked", &tide.Station{Datums: levels{tide.STND: -50, tide.MSL: 0, tide.NAVD88: 100, tide.DTL: 9, tide.MTL: -9}, Constituents: m2}, ""},
 		{"MSL below MLLW", &tide.Station{Datums: levels{tide.MLLW: 1, tide.MSL: 0}, Constituents: m2}, "MSL 0 m is below MLLW 1 m (want MLLW <= MSL <= MHHW)"},
@@ -835,11 +890,14 @@ func TestSourceMarkdown(t *testing.T) {
 		reachWhy = "datum MLLW is 1.610 m from MSL, more than 1.5 × the 0.821 m sum of amplitudes"
 		nullWhy  = `tide: constituent "M2" has null or missing amplitude`
 	)
+	type levels = map[string]float64
 	newResult := func() *result {
 		return &result{
 			Stations: []*tide.Station{
-				{ID: "8469198", Name: "Stamford Harbor", Region: "CT"},
-				{ID: "1778000", Name: "Apia", Region: "Samoa"},
+				{ID: "8469198", Name: "Stamford Harbor", Region: "CT", Datums: levels{tide.MSL: 3.175, tide.MLLW: 2.004}},
+				{ID: "8454658", Name: "NARRAGANSETT PIER", Region: "RI", Datums: levels{tide.MSL: 0}},
+				{ID: "1778000", Name: "Apia", Region: "Samoa", Datums: levels{tide.MSL: 0, tide.LAT: -0.684, tide.HAT: 0.705}},
+				{ID: "8000005", Name: "No | Datums", Region: "RI", Datums: levels{tide.MSL: 0}},
 			},
 			Skipped: []skipped{
 				{ID: "1770000", Name: "Out Of Reach", State: "Samoa", Reason: reachWhy},
@@ -856,15 +914,18 @@ func TestSourceMarkdown(t *testing.T) {
 
 	for _, want := range []string{
 		"2026-11-24",
+		"Heights are meters; datum levels are relative to each station's station datum (STND), except at the stations without published datums, whose only level is MSL.\n",
 		"`" + base + "/stations.json?type=harcon`",
 		"`" + base + "/stations/{id}/harcon.json?units=metric`",
 		"`" + base + "/stations/{id}/datums.json?units=metric`",
 		"`" + base + "/stations/{id}.json`",
-		"- Listed: 4\n- Packed: 2\n- Skipped: 2\n",
+		"- Listed: 6\n- Packed: 4\n  - MSL-only (no published datums): 2\n- Skipped: 2\n",
 		sha,
 		"| Group | Stations | Operator or programme | Status |\n",
-		"| US states and territories | 1 | not stated | NOAA CO-OPS; U.S. Government work, 17 U.S.C. § 105 |\n",
+		"| US states and territories | 3 | not stated | NOAA CO-OPS; U.S. Government work, 17 U.S.C. § 105 |\n",
 		"| Samoa | 1778000 Apia | Global | Served by NOAA CO-OPS; status of the underlying observations not stated |\n",
+		// Sorted by id; Apia has levels besides MSL, so it is not listed.
+		"| ID | Name | State |\n|---|---|---|\n| 8000005 | No \\| Datums | RI |\n| 8454658 | NARRAGANSETT PIER | RI |\n\n",
 		"| 1770000 | Out Of Reach | Samoa | " + reachWhy + " |\n",
 		"| 9999999 | Null Amplitude | CT | " + nullWhy + " |\n",
 	} {
@@ -876,7 +937,7 @@ func TestSourceMarkdown(t *testing.T) {
 		t.Errorf("the provenance table names the affiliation of a skipped station\n%s", got)
 	}
 	last := -1
-	for _, heading := range []string{"# ", "## URLs", "## Counts", "## Provenance and licence", "## Skipped stations"} {
+	for _, heading := range []string{"# ", "## URLs", "## Counts", "## Provenance and licence", "## Stations without published datums", "## Skipped stations"} {
 		i := strings.Index(got, heading)
 		if i <= last {
 			t.Errorf("heading %q at %d, want it after %d\n%s", heading, i, last, got)
@@ -889,10 +950,45 @@ func TestSourceMarkdown(t *testing.T) {
 	}
 	reordered := newResult()
 	st, sk := reordered.Stations, reordered.Skipped
-	st[0], st[1] = st[1], st[0]
+	for i, j := 0, len(st)-1; i < j; i, j = i+1, j-1 {
+		st[i], st[j] = st[j], st[i]
+	}
 	sk[0], sk[1] = sk[1], sk[0]
 	if again := sourceMarkdown(reordered, base, retrieved, sha); again != got {
 		t.Errorf("stations in another order gave different text:\n%s\n---\n%s", got, again)
+	}
+
+	none := newResult()
+	none.Stations = none.Stations[:1]
+	md := sourceMarkdown(none, base, retrieved, sha)
+	for _, want := range []string{
+		"Heights are meters; datum levels are relative to each station's station datum (STND).\n",
+		"- Packed: 1\n  - MSL-only (no published datums): 0\n",
+		"## Stations without published datums\n\nNone.\n\n## Skipped stations",
+	} {
+		if !strings.Contains(md, want) {
+			t.Errorf("with no MSL-only station, SOURCE.md lacks %q\n%s", want, md)
+		}
+	}
+}
+
+func TestMSLOnly(t *testing.T) {
+	type levels = map[string]float64
+	for _, tc := range []struct {
+		name   string
+		datums levels
+		want   bool
+	}{
+		{"MSL 0 only", levels{tide.MSL: 0}, true},
+		{"a published MSL only", levels{tide.MSL: 3.1}, false},
+		{"MSL 0 and LAT", levels{tide.MSL: 0, tide.LAT: -0.5}, false},
+		{"MSL 0 and MLLW", levels{tide.MSL: 0, tide.MLLW: -1}, false},
+		{"no MSL", levels{tide.MHW: 0}, false},
+		{"no datums", nil, false},
+	} {
+		if got := mslOnly(&tide.Station{Datums: tc.datums}); got != tc.want {
+			t.Errorf("%s: mslOnly(%v) = %v, want %v", tc.name, tc.datums, got, tc.want)
+		}
 	}
 }
 

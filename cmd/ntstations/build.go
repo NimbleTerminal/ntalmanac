@@ -303,7 +303,8 @@ const levelReach = 1.5
 // plausible reports why s is not worth packing: no constituent has a non-zero
 // amplitude; among the levels it has, MLLW <= MSL <= MHHW does not hold; or one
 // of MLLW, MLW, MHW, MHHW, LAT and HAT that it has lies further from MSL than
-// 1.5 × the sum of |amplitude| over its constituents.
+// 1.5 × the sum of |amplitude| over its constituents. Only the levels s has
+// are checked, so at an MSL-only station only the amplitudes are.
 func plausible(s *tide.Station) error {
 	var sum float64
 	for _, c := range s.Constituents {
@@ -339,6 +340,15 @@ func plausible(s *tide.Station) error {
 		}
 	}
 	return nil
+}
+
+// mslOnly says whether s is a station whose constants NOAA publishes but not
+// its datums: tide.ParseNOAA gives it MSL 0 as its only level, and its
+// heights are relative to mean sea level. A station that publishes only a
+// real MSL value (one relative to its station datum) is not one.
+func mslOnly(s *tide.Station) bool {
+	msl, ok := s.Datums[tide.MSL]
+	return ok && msl == 0 && len(s.Datums) == 1
 }
 
 // fetcher makes build's requests: paced, retried, and through the cache.

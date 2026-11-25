@@ -43,17 +43,30 @@ func usState(state string) bool {
 
 // sourceMarkdown returns the SOURCE.md text for a pack of r.Stations: the
 // retrieval date, the URLs, the counts and the pack's SHA-256, the provenance
-// and licence of the packed stations, and every skipped station with its
-// reason. Stations, groups and skipped stations are sorted, so the same
-// inputs in any order give the same text.
+// and licence of the packed stations, the packed stations without published
+// datums (MSL-only), and every skipped station with its reason. Stations,
+// groups and skipped stations are sorted, so the same inputs in any order
+// give the same text.
 func sourceMarkdown(r *result, base string, retrieved time.Time, packSHA256 string) string {
 	base = strings.TrimSuffix(base, "/")
 	var b strings.Builder
+	stations := append([]*tide.Station(nil), r.Stations...)
+	sort.Slice(stations, func(i, j int) bool { return stations[i].ID < stations[j].ID })
+	var noDatums []*tide.Station
+	for _, s := range stations {
+		if mslOnly(s) {
+			noDatums = append(noDatums, s)
+		}
+	}
 
 	b.WriteString("# NOAA tide stations\n\n")
 	fmt.Fprintf(&b, "NOAA CO-OPS harmonic tide stations, retrieved %s from the NOAA CO-OPS metadata API (mdapi) by `cmd/ntstations` (`task stations:update`).\n",
 		retrieved.UTC().Format("2006-01-02"))
-	b.WriteString("Heights are meters; datum levels are relative to each station's station datum (STND).\n")
+	b.WriteString("Heights are meters; datum levels are relative to each station's station datum (STND)")
+	if len(noDatums) > 0 {
+		b.WriteString(", except at the stations without published datums, whose only level is MSL")
+	}
+	b.WriteString(".\n")
 
 	b.WriteString("\n## URLs\n\n")
 	fmt.Fprintf(&b, "- Station list: `%s/stations.json?type=harcon`\n", base)
@@ -64,13 +77,11 @@ func sourceMarkdown(r *result, base string, retrieved time.Time, packSHA256 stri
 	}
 
 	b.WriteString("\n## Counts\n\n")
-	fmt.Fprintf(&b, "- Listed: %d\n- Packed: %d\n- Skipped: %d\n- Pack SHA-256: `%s`\n",
-		len(r.Stations)+len(r.Skipped), len(r.Stations), len(r.Skipped), packSHA256)
+	fmt.Fprintf(&b, "- Listed: %d\n- Packed: %d\n  - MSL-only (no published datums): %d\n- Skipped: %d\n- Pack SHA-256: `%s`\n",
+		len(r.Stations)+len(r.Skipped), len(r.Stations), len(noDatums), len(r.Skipped), packSHA256)
 
 	b.WriteString("\n## Provenance and licence\n\n")
 	b.WriteString("| Group | Stations | Operator or programme | Status |\n|---|---|---|---|\n")
-	stations := append([]*tide.Station(nil), r.Stations...)
-	sort.Slice(stations, func(i, j int) bool { return stations[i].ID < stations[j].ID })
 	var us []*tide.Station
 	others := map[string][]*tide.Station{} // by group name
 	for _, s := range stations {
@@ -97,6 +108,17 @@ func sourceMarkdown(r *result, base string, retrieved time.Time, packSHA256 stri
 			names[i] = s.ID + " " + s.Name
 		}
 		fmt.Fprintf(&b, "| %s | %s | %s | %s |\n", cell(g), cell(strings.Join(names, "; ")), operators(others[g], r.Affiliations), otherStatus)
+	}
+
+	b.WriteString("\n## Stations without published datums\n\n")
+	if len(noDatums) == 0 {
+		b.WriteString("None.\n")
+	} else {
+		b.WriteString("NOAA publishes harmonic constituents for these stations but no datums, so they are packed with MSL as their only level: their heights are relative to mean sea level, and their station datum is unknown.\n\n")
+		b.WriteString("| ID | Name | State |\n|---|---|---|\n")
+		for _, s := range noDatums {
+			fmt.Fprintf(&b, "| %s | %s | %s |\n", cell(s.ID), cell(s.Name), cell(s.Region))
+		}
 	}
 
 	b.WriteString("\n## Skipped stations\n\n")

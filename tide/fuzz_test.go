@@ -25,6 +25,10 @@ func FuzzParseNOAA(f *testing.F) {
 		[]byte(`{"units":"meters","HarmonicConstituents":[{"name":"M2","amplitude":1.1,"phase_GMT":113.6,"speed":28.984104}]}`),
 		[]byte(`{"units":"meters","LAT":1.4,"HAT":4.9,"datums":[{"name":"MSL","value":3.175},{"name":"MLLW","value":2.004},{"name":"NAVD88","value":null}]}`),
 	)
+	f.Add( // MSL-only: NOAA's datums payload for a station with constants but no datums
+		[]byte(`{"units":"meters","HarmonicConstituents":[{"name":"M2","amplitude":0.475,"phase_GMT":2.1,"speed":28.984104}]}`),
+		[]byte(`{"units":"meters","datums":null,"LAT":null,"HAT":null}`),
+	)
 	f.Add([]byte(`{}`), []byte(`{}`))
 	f.Add([]byte(`{"units":"feet"}`), []byte(`{"datums":[]}`))
 

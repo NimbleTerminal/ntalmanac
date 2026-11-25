@@ -47,10 +47,15 @@ type Constituent struct {
 // Station is a NOAA harmonic tide station. Its methods only read it, so a
 // Station is safe for concurrent use as long as nothing mutates it.
 type Station struct {
-	ID           string             // NOAA station id, e.g. "8469198"
-	Name         string             // station name, e.g. "Stamford Harbor"
-	Lat, Lon     float64            // degrees north, degrees east
-	Datums       map[string]float64 // levels in meters above station datum (STND), by NOAA name (see MLLW etc.)
+	ID       string  // NOAA station id, e.g. "8469198"
+	Name     string  // station name, e.g. "Stamford Harbor"
+	Lat, Lon float64 // degrees north, degrees east
+	// Datums holds levels in meters above station datum (STND), by NOAA name
+	// (see MLLW etc.). An MSL-only station, one whose constants NOAA
+	// publishes but not its datums, has only MSL, at 0: its heights are
+	// relative to mean sea level and its station datum is unknown. It has no
+	// MLLW, so ask for heights about DefaultDatum() rather than "".
+	Datums       map[string]float64
 	Constituents []Constituent
 	Source       string // where the data came from
 
@@ -164,14 +169,18 @@ type noaaHarcon struct {
 // The datums payload carries no station name or position. Its "LAT" key is
 // the lowest astronomical tide, not a latitude, so never match it to Lat.
 type noaaDatums struct {
-	Self   string   `json:"self"`
-	Units  string   `json:"units"`
-	LAT    *float64 `json:"LAT"`
-	HAT    *float64 `json:"HAT"`
-	Datums []struct {
-		Name  string   `json:"name"`
-		Value *float64 `json:"value"` // nil for JSON null or a missing value
-	} `json:"datums"`
+	Self  string   `json:"self"`
+	Units string   `json:"units"`
+	LAT   *float64 `json:"LAT"`
+	HAT   *float64 `json:"HAT"`
+	// Datums is the "datums" value as sent, decoded into a noaaDatumList
+	// later: nil when the key is absent, the bytes null when it is null.
+	Datums json.RawMessage `json:"datums"`
+}
+
+type noaaDatumList []struct {
+	Name  string   `json:"name"`
+	Value *float64 `json:"value"` // nil for JSON null or a missing value
 }
 
 // listedLevels are the datums-list entries that are levels; the rest of the
@@ -200,9 +209,18 @@ var stationIDRe = regexp.MustCompile(`/stations/([^/.]+)[/.]`)
 // they are present and not null. NOAA's ranges and intervals (GT, MN, DHQ,
 // DLQ, HWI, LWI) are dropped. A level whose value is null or missing is left
 // out rather than read as 0, so asking for it later is an error naming it.
-// The datums must include a non-null MSL, since predictions are computed
-// about it. A payload whose "units" field is
-// present must say "meters" (units=metric); feet are rejected.
+// The datums payload must have a "datums" key; one without it (such as {},
+// JSON null, an error body or a harcon payload) is an error. The datums must
+// include a non-null MSL, since predictions are computed about it, with one
+// exception. A payload whose "datums" key is present with the value null or
+// an empty list, and whose LAT and HAT are null or missing, gives an MSL-only
+// station with Datums {"MSL": 0}. NOAA serves such payloads ("datums": null)
+// for stations whose constants it publishes but not their datums. An
+// MSL-only station's heights are relative to mean sea level and its station
+// datum is unknown (see DefaultDatum).
+//
+// A payload whose "units" field is present must say "meters"
+// (units=metric); feet are rejected.
 func ParseNOAA(harcon, datums []byte) (*Station, error) {
 	var h noaaHarcon
 	if err := json.Unmarshal(harcon, &h); err != nil {
@@ -221,13 +239,20 @@ func ParseNOAA(harcon, datums []byte) (*Station, error) {
 	if d.Units != "" && d.Units != "meters" {
 		return nil, fmt.Errorf("tide: datums units %q, want \"meters\" (request units=metric)", d.Units)
 	}
-	if len(d.Datums) == 0 {
+	if d.Datums == nil { // the key is absent, or the payload is JSON null
 		return nil, errors.New("tide: datums payload has no datums")
 	}
+	var list noaaDatumList
+	if err := json.Unmarshal(d.Datums, &list); err != nil {
+		return nil, fmt.Errorf("tide: parse datums: %w", err)
+	}
+	// NOAA serves constants without datums for some stations: "datums" is
+	// null and so are LAT and HAT.
+	mslOnly := len(list) == 0 && d.LAT == nil && d.HAT == nil
 
 	s := &Station{
 		Name:         h.Name,
-		Datums:       make(map[string]float64, len(d.Datums)),
+		Datums:       make(map[string]float64, len(list)),
 		Constituents: make([]Constituent, 0, len(h.Harmonics)),
 		Source:       "NOAA CO-OPS mdapi",
 	}
@@ -276,7 +301,7 @@ func ParseNOAA(harcon, datums []byte) (*Station, error) {
 	if len(unknown) > 0 {
 		return nil, fmt.Errorf("tide: constituents not in the nodal table: %s", strings.Join(unknown, ", "))
 	}
-	for _, v := range d.Datums {
+	for _, v := range list {
 		if !listedLevels[v.Name] {
 			continue
 		}
@@ -303,6 +328,9 @@ func ParseNOAA(harcon, datums []byte) (*Station, error) {
 		}
 		s.Datums[HAT] = *d.HAT
 	}
+	if mslOnly {
+		s.Datums[MSL] = 0
+	}
 	if _, ok := s.Datums["MSL"]; !ok {
 		return nil, errors.New(`tide: datums payload has no "MSL" datum`)
 	}
@@ -328,6 +356,17 @@ func (s *Station) DatumOffset(datum string) (float64, error) {
 			s.ID, missing, strings.Join(s.datumNames(), ", "))
 	}
 	return v - msl, nil
+}
+
+// DefaultDatum returns MLLW if the station has it, otherwise MSL. Pass it to
+// Height, State or Extremes for heights about whatever the station is
+// referenced to: an MSL-only station (see Station.Datums) has no MLLW, and
+// there the empty datum name, which always means MLLW, is an error.
+func (s *Station) DefaultDatum() string {
+	if _, ok := s.Datums[MLLW]; ok {
+		return MLLW
+	}
+	return MSL
 }
 
 func (s *Station) datumNames() []string {

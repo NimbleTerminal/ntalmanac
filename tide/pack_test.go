@@ -118,6 +118,33 @@ func TestPackRoundTrip(t *testing.T) {
 	}
 }
 
+// TestPackMSLOnly checks that a station NOAA publishes no datums for, whose
+// only level is MSL at 0, round-trips through a pack beside one with datums.
+func TestPackMSLOnly(t *testing.T) {
+	s := narragansett(t)
+	if err := s.ApplyInfo(StationInfo{
+		ID: "8454658", Name: "NARRAGANSETT PIER", Region: "RI", Lat: 41.4217, Lon: -71.455,
+		UTCOffset: -5 * time.Hour, ObservesDST: true,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	got, err := parseTestPack(t, encodeTestPack(t, []*Station{Stamford(), s})).Station(s.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := map[string]float64{MSL: 0}; !reflect.DeepEqual(got.Datums, want) {
+		t.Errorf("Datums = %v, want %v", got.Datums, want)
+	}
+	if got.DefaultDatum() != MSL {
+		t.Errorf("DefaultDatum() = %q, want %q", got.DefaultDatum(), MSL)
+	}
+	want := s.clone()
+	want.Source = testPackSource
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("Station = %+v\nwant %+v", got, want)
+	}
+}
+
 func TestPackDeterministic(t *testing.T) {
 	in := packTestStations()
 	forward := encodeTestPack(t, in)

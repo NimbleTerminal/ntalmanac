@@ -4,6 +4,7 @@ package tide
 
 import (
 	"math"
+	"os"
 	"reflect"
 	"strings"
 	"testing"
@@ -105,10 +106,16 @@ func TestParseNOAAErrors(t *testing.T) {
 		{"empty datums", goodHarcon, ``},
 		{"malformed harcon", `{"HarmonicConstituents":`, goodDatums},
 		{"malformed datums", goodHarcon, `{"datums":[`},
+		{"datums not a list", goodHarcon, `{"datums":5}`},
 		{"zero constituents", `{"HarmonicConstituents":[]}`, goodDatums},
 		{"no constituents key", `{}`, goodDatums},
 		{"missing MSL", goodHarcon, `{"datums":[{"name":"MLLW","value":2.004}]}`},
-		{"no datums", goodHarcon, `{"datums":[]}`},
+		{"levels but no MSL", goodHarcon, `{"datums":[{"name":"STND","value":0},{"name":"MHHW","value":2.1},{"name":"MHW","value":2}]}`},
+		{"only a range", goodHarcon, `{"datums":[{"name":"GT","value":1.1}]}`},
+		{"only a null level", goodHarcon, `{"datums":[{"name":"MLLW","value":null}]}`},
+		{"LAT without a datums list", goodHarcon, `{"datums":[],"LAT":1.0}`},
+		{"HAT with null datums", goodHarcon, `{"datums":null,"HAT":1.0}`},
+		{"no datums, in feet", goodHarcon, `{"units":"feet","datums":null}`},
 		{"unnamed constituent", `{"HarmonicConstituents":[{"amplitude":1,"phase_GMT":0,"speed":28.9}]}`, goodDatums},
 		{"nonpositive speed", `{"HarmonicConstituents":[{"name":"M2","amplitude":1,"phase_GMT":0,"speed":0}]}`, goodDatums},
 		{"harcon in feet", `{"units":"feet","HarmonicConstituents":[{"name":"M2","amplitude":3.6,"phase_GMT":113.6,"speed":28.984104}]}`, goodDatums},
@@ -120,6 +127,112 @@ func TestParseNOAAErrors(t *testing.T) {
 				t.Errorf("expected error, got %+v", s)
 			}
 		})
+	}
+
+	// A payload without a "datums" key is not a datums payload at all.
+	harcon, err := stationFS.ReadFile("stations/8469198/harcon.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct{ name, datums string }{
+		{"empty object", `{}`},
+		{"JSON null", `null`},
+		{"a harcon payload", string(harcon)},
+		{"an error body", `{"error":{"message":"x"}}`},
+	} {
+		s, err := ParseNOAA([]byte(goodHarcon), []byte(c.datums))
+		if err == nil || !strings.Contains(err.Error(), "datums payload has no datums") {
+			t.Errorf("%s as datums: got %+v, %v; want the error %q", c.name, s, err, "tide: datums payload has no datums")
+		}
+	}
+
+	// A "datums" key that is null or an empty list, with no LAT or HAT, is an
+	// MSL-only station, not an error.
+	for _, datums := range []string{
+		`{"units":"meters","datums":null,"LAT":null,"HAT":null}`,
+		`{"datums":null}`,
+		`{"datums":[]}`,
+	} {
+		s, err := ParseNOAA([]byte(goodHarcon), []byte(datums))
+		if err != nil {
+			t.Errorf("%s: %v, want an MSL-only station", datums, err)
+			continue
+		}
+		if want := map[string]float64{MSL: 0}; !reflect.DeepEqual(s.Datums, want) {
+			t.Errorf("%s: Datums = %v, want %v", datums, s.Datums, want)
+		}
+	}
+}
+
+// narragansett is NOAA station 8454658 (Narragansett Pier, RI) from the
+// pinned payloads in testdata/stations/8454658. NOAA publishes its harmonic
+// constituents but no datums.
+func narragansett(t *testing.T) *Station {
+	t.Helper()
+	harcon, err := os.ReadFile("testdata/stations/8454658/harcon.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	datums, err := os.ReadFile("testdata/stations/8454658/datums.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s, err := ParseNOAA(harcon, datums)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return s
+}
+
+func TestParseNOAANoDatums(t *testing.T) {
+	s := narragansett(t)
+	if s.ID != "8454658" || len(s.Constituents) != 37 {
+		t.Errorf("station %q with %d constituents, want 8454658 with 37", s.ID, len(s.Constituents))
+	}
+	if want := map[string]float64{MSL: 0}; !reflect.DeepEqual(s.Datums, want) {
+		t.Errorf("Datums = %v, want %v", s.Datums, want)
+	}
+	if got := s.DefaultDatum(); got != MSL {
+		t.Errorf("DefaultDatum() = %q, want %q", got, MSL)
+	}
+
+	at := time.Date(2026, 6, 12, 0, 0, 0, 0, time.UTC)
+	if h, err := s.Height(at, MSL); err != nil || math.IsNaN(h) || math.IsInf(h, 0) {
+		t.Errorf("Height(MSL) = %v, %v; want a finite height", h, err)
+	}
+	// The empty name still means MLLW, which this station does not have.
+	for _, datum := range []string{"", MLLW} {
+		h, err := s.Height(at, datum)
+		if err == nil || !strings.Contains(err.Error(), `"MLLW"`) || !strings.Contains(err.Error(), "available: MSL") {
+			t.Errorf("Height(%q) = %v, %v; want an error naming \"MLLW\" and listing MSL", datum, h, err)
+		}
+	}
+
+	// About MSL, a semidiurnal tide (M2 0.475 m) has about four extremes a
+	// day, alternating, with the highs above MSL and the lows below it.
+	evs, err := s.Extremes(at, at.Add(24*time.Hour), MSL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(evs) < 3 {
+		t.Fatalf("%d extremes in a day, want at least 3: %+v", len(evs), evs)
+	}
+	for i, ev := range evs {
+		if i > 0 && (ev.Kind == evs[i-1].Kind || !ev.Time.After(evs[i-1].Time)) {
+			t.Errorf("extremes %d, %d do not alternate: %+v, %+v", i-1, i, evs[i-1], ev)
+		}
+		if (ev.Kind == High) != (ev.Height > 0) {
+			t.Errorf("extreme %d: %+v, want highs above MSL and lows below it", i, ev)
+		}
+	}
+}
+
+func TestDefaultDatum(t *testing.T) {
+	if got := Stamford().DefaultDatum(); got != MLLW {
+		t.Errorf("Stamford DefaultDatum() = %q, want %q", got, MLLW)
+	}
+	if got := (&Station{Datums: map[string]float64{MSL: 3, MHW: 4}}).DefaultDatum(); got != MSL {
+		t.Errorf("without MLLW, DefaultDatum() = %q, want %q", got, MSL)
 	}
 }
 
@@ -252,6 +365,9 @@ func TestParseNOAABadValues(t *testing.T) {
 		// Predictions are computed about MSL, so a null MSL is fatal.
 		{"null MSL", harcon(m2), []byte(`{"datums":[{"name":"MSL","value":null},{"name":"MLLW","value":2.004}]}`), []string{`"MSL"`, "null"}},
 		{"missing MSL value", harcon(m2), []byte(`{"datums":[{"name":"MSL"},{"name":"MLLW","value":2.004}]}`), []string{`"MSL"`, "null"}},
+		// A payload with any level but no MSL is not MSL-only.
+		{"LAT without MSL", harcon(m2), []byte(`{"datums":[],"LAT":1.0}`), []string{`no "MSL" datum`}},
+		{"levels without MSL", harcon(m2), []byte(`{"datums":[{"name":"STND","value":0},{"name":"MHW","value":2}]}`), []string{`no "MSL" datum`}},
 		{"unknown constituents", harcon(m2, `{"name":"XX9","amplitude":0.1,"phase_GMT":0,"speed":30}`, `{"name":"m2","amplitude":0.1,"phase_GMT":0,"speed":28.98}`), []byte(goodDatums), []string{`"XX9"`, `"m2"`, "nodal table"}},
 		{"duplicate constituent", harcon(m2, k1, m2), []byte(goodDatums), []string{`"M2"`, "duplicate"}},
 		{"empty name", harcon(m2, `{"name":"","amplitude":0.1,"phase_GMT":0,"speed":30}`), []byte(goodDatums), []string{"no name"}},

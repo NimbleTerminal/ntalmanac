@@ -18,7 +18,9 @@
 // SOURCE.md with the reason. So is one whose datums do not fit its tide: among
 // the levels it has, MLLW <= MSL <= MHHW must hold, and each of MLLW, MLW,
 // MHW, MHHW, LAT and HAT must lie within 1.5 × the sum of its amplitudes of
-// MSL. A download that fails, after retries, writes no output file (the cache
+// MSL. A station whose constants NOAA publishes without datums is packed as
+// MSL-only, with heights relative to mean sea level, and listed in SOURCE.md.
+// A download that fails, after retries, writes no output file (the cache
 // keeps what was fetched).
 package main
 
