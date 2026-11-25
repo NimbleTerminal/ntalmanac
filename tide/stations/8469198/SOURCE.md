@@ -1,6 +1,6 @@
 # Station 8469198 (Stamford Harbor, CT)
 
-Public domain, NOAA CO-OPS. Retrieved 2026-11-13.
+Public domain, NOAA CO-OPS. Retrieved 2026-11-13; retrieved again on 2026-11-24 by `cmd/ntstations` and found unchanged (all three files byte-identical).
 
 - `harcon.json`: https://api.tidesandcurrents.noaa.gov/mdapi/prod/webapi/stations/8469198/harcon.json?units=metric
 - `datums.json`: https://api.tidesandcurrents.noaa.gov/mdapi/prod/webapi/stations/8469198/datums.json?units=metric
