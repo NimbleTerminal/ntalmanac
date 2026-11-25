@@ -1,7 +1,9 @@
 // Copyright (c) 2026 Neomantra Corp.
 
-// Command ntstations downloads every NOAA CO-OPS harmonic tide station and
-// writes them as a tide pack with a SOURCE.md provenance record. In the same
+// Command ntstations downloads every station on NOAA CO-OPS's harmonic list
+// and writes those with usable constants, a mean sea level reference and
+// plausible datums as a tide pack, with a SOURCE.md provenance record that
+// counts them and lists the rest with the reason. In the same
 // run it refreshes the Stamford test data, so the pack and the test data come
 // from one retrieval. It is the only program in this module that uses the
 // network; run it with `task stations:update`.

@@ -59,12 +59,15 @@ type Pack struct {
 //
 // Values are stored as scaled integers: datum levels and amplitudes in
 // millimeters (amplitudes from 0 to 65.535 m), phases in tenths of a degree
-// normalised into [0, 360), and speeds once per constituent name. A level,
-// amplitude or phase that would not decode to the same float64 is an error
-// naming the station and the value; NOAA publishes these to the millimeter
-// and the tenth of a degree, so its values survive. Two kinds of value are
-// rounded rather than checked: LAT and HAT to the millimeter (NOAA's carry
-// float32 noise, such as 0.62600005), and positions to 1e-7 degrees.
+// normalised into [0, 360), and speeds once per constituent name. A level or
+// amplitude that would not decode to the same float64 is an error naming the
+// station and the value, and so is a phase that is not a whole number of
+// tenths of a degree. A phase on that grid outside [0, 360) is accepted and
+// decodes normalised, as the same angle (365.0 as 5.0, -10.0 as 350.0). NOAA
+// publishes these values to the millimeter and the tenth of a degree, within
+// [0, 360), so its values survive. Two kinds of value are rounded rather than
+// checked: LAT and HAT to the millimeter (NOAA's carry float32 noise, such as
+// 0.62600005), and positions to 1e-7 degrees.
 //
 // A decoded station lists its constituents in the order their names first
 // appear across the stations sorted by id. NOAA lists every station's

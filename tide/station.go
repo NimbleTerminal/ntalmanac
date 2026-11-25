@@ -4,7 +4,15 @@
 // harmonic constituents. It depends only on the Go standard library.
 //
 // Heights are meters. Constituent phases are degrees (Greenwich epoch, NOAA
-// phase_GMT) and speeds are degrees per hour.
+// phase_GMT) and speeds are degrees per hour. Times are UTC.
+//
+// Package tide embeds no stations. Package nimbleterminal.dev/ntalmanac/tide/noaa
+// embeds NOAA's harmonic stations as a Pack, which replaces the Stamford
+// Harbor station and the Stamford function this package used to have:
+// noaa.Station("8469198") is that station. A station outside the pack is
+// built with ParseNOAA from NOAA's harcon and datums payloads, with the name,
+// position and time zone added by ParseNOAAStations and Station.ApplyInfo, and
+// a set of stations is written and read with EncodePack and ParsePack.
 package tide
 
 import (

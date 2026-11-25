@@ -9,7 +9,7 @@
     <a href="./CODE_OF_CONDUCT.md"><img src="https://img.shields.io/badge/Contributor%20Covenant-2.1-4baaaa.svg" alt="Code Of Conduct"></a>
 </p>
 
-Predict the tide at a NOAA station and see which celestial bodies are above the horizon at the same instant. `ntalmanac` includes Stamford Harbor tide data, positions for the Sun, Moon and five naked-eye planets, and 8,884 stars from NASA Goddard’s SKY2000 catalog. The library runs offline on native Go and WebAssembly using only the standard library.
+Predict the tide at a NOAA station and see which celestial bodies are above the horizon at the same instant. `ntalmanac` includes the harmonic constants of 1,369 NOAA tide stations, positions for the Sun, Moon and five naked-eye planets, and 8,884 stars from NASA Goddard’s SKY2000 catalog. The library runs offline on native Go and WebAssembly using only the standard library.
 
 [Try the browser demos](https://nimbleterminal.github.io/ntalmanac/) · [Example programs](./examples) · [Tide API](https://pkg.go.dev/nimbleterminal.dev/ntalmanac/tide) · [Astro API](https://pkg.go.dev/nimbleterminal.dev/ntalmanac/astro)
 
@@ -30,7 +30,7 @@ go get nimbleterminal.dev/ntalmanac@latest
 
 ## Quickstart
 
-At Stamford Harbor, look up the next high or low water and the Sun’s altitude at the observation time.
+Find the NOAA station nearest a position, then, at Stamford Harbor, look up the next high or low water and the Sun’s altitude at the observation time.
 
 ```go
 package main
@@ -41,31 +41,49 @@ import (
 	"time"
 
 	"nimbleterminal.dev/ntalmanac/astro"
-	"nimbleterminal.dev/ntalmanac/tide"
+	"nimbleterminal.dev/ntalmanac/tide/noaa"
 )
 
 func main() {
-	st := tide.Stamford()
+	// Which station is nearest 41.04°N, 73.54°W?
+	info, km, err := noaa.Nearest(41.04, -73.54)
+	if err != nil {
+		log.Fatal(err)
+	}
+	fmt.Printf("nearest: %s %s (%s), %.1f km\n", info.ID, info.Name, info.Region, km)
+
+	st, err := noaa.Station(info.ID) // 8469198, Stamford Harbor
+	if err != nil {
+		log.Fatal(err)
+	}
 	t := time.Date(2026, 6, 12, 19, 27, 0, 0, time.UTC)
 
-	state, err := st.State(t, tide.MLLW)
+	datum := st.DefaultDatum() // MLLW, or MSL where NOAA publishes no datums
+	state, err := st.State(t, datum)
 	if err != nil {
 		log.Fatal(err)
 	}
 	sun := astro.Sun(t, st.Lat, st.Lon)
-	fmt.Printf("%.2f m above MLLW, next %s at %s, Sun altitude %.1f°\n",
-		state.Height, state.Next.Kind, state.Next.Time.Format(time.RFC3339), sun.Altitude)
+	fmt.Printf("%.2f m above %s, next %s at %s, Sun altitude %.1f°\n",
+		state.Height, datum, state.Next.Kind, state.Next.Time.Format(time.RFC3339), sun.Altitude)
 }
+```
+
+```
+nearest: 8469198 Stamford Harbor (CT), 0.6 km
+0.09 m above MLLW, next low at 2026-06-12T19:27:32Z, Sun altitude 53.5°
 ```
 
 ## Package Overview
 
 | Package | Key Types & Functions | Purpose |
 | --- | --- | --- |
-| [`ntalmanac/tide`](./tide) | `Station`, `State`, `Event`, `EventKind`, `Constituent`, `Stamford`, `ParseNOAA` | Offline NOAA harmonic tide height, rate, high/low water root-finding, datum conversion (`MLLW`, `MSL`, `MHW`, `NAVD88`, ...), and embedded Stamford Harbor (`8469198`) |
+| [`ntalmanac/tide`](./tide) | `Station`, `State`, `Event`, `EventKind`, `Constituent`, `ParseNOAA`, `Pack`, `ParsePack`, `EncodePack`, `StationInfo`, `ParseNOAAStations` | Offline NOAA harmonic tide height, rate, high/low water root-finding, datum conversion (`MLLW`, `MSL`, `MHW`, `NAVD88`, ...), a reader for packs of stations, and a parser for NOAA's station payloads. Embeds no station data |
+| [`ntalmanac/tide/noaa`](./tide/noaa) | `Pack`, `Station`, `Nearest` | One embedded pack, 345,013 bytes, of 1,369 NOAA harmonic stations: look one up by id or by position. Importing it is what adds the data to a binary |
 | [`ntalmanac/astro`](./astro) | `Position`, `Phase`, `SunTimes`, `MoonTimes`, `Sun`, `Moon`, `MoonPhase`, `SunEvents`, `MoonEvents`, `SiderealTime`, `LocalSiderealTime` | Apparent topocentric Sun and Moon altitude/azimuth (with Sæmundsson refraction and lunar parallax), lunar illumination/phase, sidereal time (GHA of Aries), and rise/set/twilight events |
 | [`ntalmanac/astro`](./astro) *(planets & stars)* | `PlanetName`, `PlanetState`, `Planet`, `Planets`, `Star`, `StarFrame`, `Stars`, `NavigationalStars`, `StarByName`, `StarPosition`, `StarEquatorial`, `NewStarFrame`, `StarRGB` | Apparent positions and magnitudes of `Mercury`–`Saturn`, embedded 8,884-star `SKY2000` v5 catalog (`V <= 6.5`), 58 USNO navigational stars, zero-allocation sky projection (`ForEachCatalogStar`), and Planckian `B-V` linear sRGB colors |
-| [`ntalmanac/cmd/ntalmanac`](./cmd/ntalmanac) | `ntalmanac` CLI | Offline daily tide, sunrise/sunset/twilight, Moon phase, and optional `-at HH:MM` celestial sight table |
+| [`ntalmanac/cmd/ntalmanac`](./cmd/ntalmanac) | `ntalmanac` CLI | Offline daily tide at any station in the pack, sunrise/sunset/twilight, Moon phase, and optional `-at HH:MM` celestial sight table |
+| [`ntalmanac/cmd/ntstations`](./cmd/ntstations) | `ntstations` | Rebuilds the pack from NOAA (`task stations:update`). The only code in the repository that uses the network |
 | [`ntalmanac/examples`](./examples) | `tidechart`, `skydome`, `celnav` | Separate Go module with interactive terminal + browser WebAssembly demos (`bubbletea/v2`, `ntpicture`, `booba`) |
 
 ## Demos
@@ -84,17 +102,32 @@ task web:serve   # compile WASM demos and serve the gallery at http://127.0.0.1:
 
 ## Tide Prediction (`ntalmanac/tide`)
 
-Height is the sum of NOAA's harmonic constituents about mean sea level, converted to a requested datum (default `MLLW`). Equilibrium arguments (`V0`) and per-year node factors (`f`, `u`) follow Schureman, matching NOAA CO-OPS conventions. High and low waters are zeros of the analytic derivative of that sum, located by coarse-to-fine scanning and bisected to a millisecond.
+Height is the sum of NOAA's harmonic constituents about mean sea level, converted to a requested datum (default `MLLW`). Equilibrium arguments (`V0`) and per-year node factors (`f`, `u`) follow Schureman, matching NOAA CO-OPS conventions. The nodal table covers 120 NOAA constituent names: the standard 37 and the shallow-water, compound and minor ones that stations such as Anchorage, AK publish. High and low waters are zeros of the analytic derivative of that sum, located by coarse-to-fine scanning and bisected to a millisecond.
 
-All times returned by the library are UTC `time.Time`. Heights are meters. Datums are NOAA levels (`tide.MLLW`, `tide.MHW`, `tide.NAVD88`, ...); an empty datum name selects `MLLW`. Asking for an unknown or unavailable datum returns an error naming it and listing the station's available levels, never a silent zero.
+All times returned by the library are UTC `time.Time` (see [Time zones](#time-zones)). Heights are meters. Datums are NOAA levels (`tide.MLLW`, `tide.MHW`, `tide.NAVD88`, ...); an empty datum name selects `MLLW`. Asking for an unknown or unavailable datum returns an error naming it and listing the station's available levels, never a silent zero.
 
-### Loading other NOAA stations
+### Stations
 
-Stamford Harbor, CT (`8469198`) ships embedded via `tide.Stamford()`. For another harmonic station, save its two metric CO-OPS metadata payloads. Both must describe the same station, and each constituent must have an entry in the library’s nodal table.
+Package `tide` holds the prediction code and embeds no station data. Package [`tide/noaa`](./tide/noaa) embeds one binary pack of NOAA's harmonic stations, so importing it is what puts the data, 345,013 bytes, into a binary. The pack holds 1,369 of the 1,374 stations NOAA listed on 2026-11-24, in the US and a few other countries; the five it lacks are named in [`tide/noaa/SOURCE.md`](./tide/noaa/SOURCE.md).
+
+```go
+st, err := noaa.Station("8469198")        // a fresh copy of one station, or an error naming the id
+info, km, err := noaa.Nearest(lat, lon)   // nearest station by great-circle distance, without decoding it
+for _, i := range noaa.Pack().Stations() { // every station's id, name, position and zone, sorted by id
+	fmt.Println(i.ID, i.Name, i.Region)
+}
+```
+
+`Station` carries `Region` (NOAA's `state` value as spelled, such as `CT` or `Fiji`), `UTCOffset` and `ObservesDST` beside its name, position, datums and constituents.
+
+**Stations without datums.** For 51 stations NOAA publishes harmonic constants but no datums. They are packed with a single level, `MSL` at 0, so their heights are relative to mean sea level and their station datum is unknown. The empty datum name still means `MLLW`, which these stations lack, so it is an error there. Pass `st.DefaultDatum()`, which is `MLLW` where the station has it and `MSL` otherwise. The CLI does this when you give no `-datum`.
+
+**Your own station.** For a station outside the pack, save its CO-OPS metadata payloads. The first two are metric, must describe the same station, and every constituent in the first must be one the nodal table knows. The third carries the name, position and time zone that the first two lack.
 
 ```
 https://api.tidesandcurrents.noaa.gov/mdapi/prod/webapi/stations/{id}/harcon.json?units=metric
 https://api.tidesandcurrents.noaa.gov/mdapi/prod/webapi/stations/{id}/datums.json?units=metric
+https://api.tidesandcurrents.noaa.gov/mdapi/prod/webapi/stations/{id}.json
 ```
 
 ```go
@@ -102,9 +135,37 @@ st, err := tide.ParseNOAA(harconJSON, datumsJSON)
 if err != nil {
 	return err
 }
-// Use the coordinates from this station’s metadata when calling astro.
-st.Lat, st.Lon = latitude, longitude
+infos, err := tide.ParseNOAAStations(stationJSON) // stations/{id}.json
+if err != nil {
+	return err
+}
+if err := st.ApplyInfo(infos[0]); err != nil { // name, region, lat, lon, UTCOffset, ObservesDST
+	return err
+}
 ```
+
+**Your own pack.** `tide.EncodePack(stations, source)` writes the binary format and `tide.ParsePack(data)` reads it, so an application can ship a smaller or different set of stations without importing `tide/noaa`. A `*tide.Pack` has the same `Station`, `Nearest` and `Stations` methods as the `noaa` package functions, plus `Len` and `Source`.
+
+**Not covered.** NOAA subordinate stations (which give offsets from a reference station rather than harmonic constants), any source other than NOAA, observed water levels or surge, and the stations NOAA publishes without a mean sea level datum.
+
+### Time zones
+
+Every time the library returns is UTC. The station's zone fields are metadata, not a clock:
+
+- `Station.UTCOffset` is NOAA's fixed standard-time offset from UTC (`-5h` for Stamford). It has no daylight saving in it.
+- `Station.ObservesDST` only says whether the place observes daylight saving. It does not say when.
+- `Station.StandardZone()` is a fixed zone at `UTCOffset`, named like `UTC-05:00`: standard time all year, NOAA's local standard time.
+
+For correct civil time, including daylight saving, convert to an IANA zone with `time.LoadLocation`, or use `time.Local` for the user's own. A binary that calls `LoadLocation` should `import _ "time/tzdata"` so it does not depend on the host's zone database.
+
+```go
+next := state.Next.Time // UTC
+local := time.Local     // or an IANA zone from time.LoadLocation("America/New_York")
+fmt.Println(next.In(local).Format("15:04 MST"))             // 15:27 EDT on a US Eastern machine
+fmt.Println(next.In(st.StandardZone()).Format("15:04 MST")) // 14:27 UTC-05:00
+```
+
+The CLI shows times in the system zone unless `-tz` names another. For a pack station, its header names that zone unless, that year, the zone has the station's standard offset and changes its clocks exactly when the station's `ObservesDST` says it observes daylight saving, so `America/Panama` against Stamford and `America/Adak` against Honolulu are both labelled. `ObservesDST` is NOAA's flag as published, and it is wrong for some stations (many in Puerto Rico say they observe daylight saving), which only adds a label.
 
 ## Celestial Almanac (`ntalmanac/astro`)
 
@@ -128,12 +189,18 @@ frame.ForEachCatalogStar(5.5, func(s astro.Star, east, north, up float64) {
 ```sh
 go install nimbleterminal.dev/ntalmanac/cmd/ntalmanac@latest
 
-ntalmanac                                  # today at Stamford Harbor
+ntalmanac                                  # today at Stamford Harbor, in the system time zone
+ntalmanac -station 9455920                 # any station in the pack: Anchorage, AK
 ntalmanac -date 2026-06-12 -days 3
 ntalmanac -date 2026-06-12 -at 22:30       # include instantaneous celestial sight table
+ntalmanac -tz America/New_York             # IANA zone for times, days, -date and -at
 ntalmanac -datum MSL
-ntalmanac -harcon harcon.json -datums datums.json -lat 41.04 -lon -73.54
+ntalmanac -harcon harcon.json -datums datums.json -lat 41.04 -lon -73.54  # a station outside the pack
 ```
+
+`-station` takes any id in the pack (default `8469198`). With no `-datum` the station's default datum is used: `MLLW`, or `MSL` at a station NOAA publishes no datums for. A station outside the pack loads from `-harcon` and `-datums` (the payloads described above), with `-lat` and `-lon` for its sun and moon; `-at` needs a position.
+
+The sample below is `ntalmanac -date 2026-06-12 -at 22:30 -tz America/New_York`.
 
 ```
 Stamford Harbor (8469198) · 2026-06-12 (Fri) · heights m above MLLW
@@ -154,17 +221,20 @@ Stamford Harbor (8469198) · 2026-06-12 (Fri) · heights m above MLLW
     …
 ```
 
-All times print in `America/New_York`, rounded to the minute (an event in the last 30 seconds of a day prints as `24:00`). The moon phase line shows the phase at local noon; an absent event prints as `—`.
+Times, the day boundaries, `-date` and `-at` use the system time zone unless `-tz` names an IANA zone, and print rounded to the minute (an event in the last 30 seconds of a day prints as `24:00`). Where a zone's clocks skip midnight, a day starts when they resume. The header ends with ` · times <zone>`, as in `… heights m above MLLW · times UTC`, except for a pack station whose display zone has its standard offset that year and changes its clocks that year exactly when NOAA's daylight-saving flag for the station, as NOAA publishes it, says it does. A station loaded with `-harcon` and `-datums` always gets the label. The moon phase line shows the phase at local noon; an absent event prints as `—`.
 
 ## Accuracy
 
-Measured against NOAA CO-OPS predictions for Stamford Harbor (`8469198`, MLLW) pinned in [`tide/testdata/noaa`](./tide/testdata/noaa), and against U.S. Naval Observatory reference tables for Stamford pinned in [`astro/testdata`](./astro/testdata). `go test -v ./...` prints these figures.
+Tides are measured against NOAA CO-OPS predictions pinned in [`tide/testdata/noaa`](./tide/testdata/noaa), at four stations only: Stamford Harbor CT (`8469198`), Anchorage AK (`9455920`), San Francisco CA (`9414290`) and Pensacola FL (`8729840`). They span a semidiurnal, an extended-constituent, a mixed and a diurnal tide, and cover the months named below, not the other 1,365 stations or other years. The Sun, Moon and stars are measured against U.S. Naval Observatory reference tables for Stamford pinned in [`astro/testdata`](./astro/testdata). `go test -v ./...` prints these figures.
 
 | What | Reference | Result |
 | --- | --- | --- |
-| 6-minute tide heights, Jan and Jun 2026 | NOAA CO-OPS | RMS 1.1 mm, max 2.1 mm |
-| High/low heights, 2026 and 2031 | NOAA CO-OPS hilo | RMS 1.1 mm, max 2.1 mm |
-| High/low events, 2026 (1,411) and 2031 (1,410) | NOAA CO-OPS hilo | count and kind match exactly; time error max 39.5 s; height error max 2.1 mm |
+| Stamford 6-minute tide heights, Jan and Jun 2026 (14,640 rows) | NOAA CO-OPS | RMS 0.3 mm, max 0.7 mm |
+| Stamford high/low events, 2026 (1,411) and 2031 (1,410) | NOAA CO-OPS hilo | count and kind match exactly; time error max 30.7 s; height error max 0.7 mm |
+| Anchorage 6-minute tide heights, 2026-06-12 to 14 (720 rows) | NOAA CO-OPS | RMS 7.3 mm, max 11.1 mm |
+| Anchorage high/low events, Jun 2026, Dec 2026 and Mar 2031 (356) | NOAA CO-OPS hilo | time error max 42.0 s; height error max 11.8 mm |
+| San Francisco high/low events, Jun 2026 (116) | NOAA CO-OPS hilo | time error max 31.1 s; height error max 0.9 mm |
+| Pensacola high/low events, Jun 2026 (60) | NOAA CO-OPS hilo | time error max 58.4 s; height error max 0.7 mm |
 | Sunrise, sunset, civil/nautical/astronomical twilight | USNO | max 32 s (USNO rounds to the minute) |
 | Moonrise and moonset | USNO | max 27 s |
 | Sun position (`2026-06-12 19:27 UTC`) | USNO celnav | 0.007° |
@@ -174,7 +244,11 @@ Measured against NOAA CO-OPS predictions for Stamford Harbor (`8469198`, MLLW) p
 | Venus, Mars, Jupiter positions, the same instant | USNO celnav | equatorial max 0.009° (0.5′) |
 | Moon illumination, every day of 2026 | USNO | max 0.005 |
 
-Limit: two tidal extremes less than about a minute apart (a sub-millimeter ripple on a stand) may be reported as one or missed.
+Anchorage, with a mean range of about 8 m and 120 constituents, has the largest height errors, about 1 cm. All four stations are well inside the targets (high/low within 6 min and 3 cm; 6-minute heights RMS 3 cm, max 6 cm).
+
+NOAA's predictions run the lunar constituent `M1` about 20.3° ahead of Schureman's astronomical argument, half a year of the lunar perigee's motion. The library reproduces NOAA's convention deliberately, so that its predictions match NOAA's: its `M1` argument takes the perigee as it stood on January 1, where `V0` is evaluated. That convention was inferred from NOAA's predictions at the four stations, not from NOAA's code; the best-fit offset of the library's argument against NOAA is within 1.5° at all four (`tide/m1_test.go`).
+
+Limits: two tidal extremes less than about a minute apart (a sub-millimeter ripple on a stand) may be reported as one or missed. At 00:00 UTC on January 1 each year's constants make the height step by millimeters to a few centimeters, as NOAA's predictions do. A turning point there is reported once when the two years place it within ten minutes either side, and a high or low reported at the boundary itself takes the height of whichever year makes it the extreme. Where the step is comparable to the rise or fall between extremes, at a stand or a station with a weak tide, one high or low water can show as two or three events near the boundary, and a high and a low either side of it can be out of order in height.
 
 ## Open Collaboration
 
@@ -187,7 +261,10 @@ task ci                             # full check, cross-vet, test, and wasm/nati
 task test-race                      # race detector test suite
 task fuzz-smoke                     # every fuzz target, 5s each (override with FUZZTIME=30s)
 task fuzz TARGET=FuzzParseNOAA      # fuzz a single target across all CPUs (default FUZZTIME=5m)
+task stations:update                # rebuild the NOAA pack from the network (about 45 minutes)
 ```
+
+`task stations:update` runs `cmd/ntstations`, which downloads NOAA's harmonic stations and rewrites `tide/noaa/stations.ntpack`, its generated `SOURCE.md` and the Stamford test data; pass it flags after `--`. It sends one request per second (`-interval`) because NOAA answers a faster client with HTTP 403, and stops on a 403 without retrying. A full run is about 2,750 requests, so `-cache DIR` keeps each response and lets an interrupted run resume, and `-offline` with `-cache DIR` rebuilds from those responses without making any request. The retrieval date it records is `-retrieved YYYY-MM-DD`, or today when it fetched anything; a run entirely from the cache needs `-retrieved`, as in `task stations:update -- -offline -retrieved 2026-11-24 -cache DIR`. It checks each station for plausibility and lists any it skips, with the reason, in `SOURCE.md`, and writes nothing unless the pack it encoded reads back whole. It is the only code in the repository that uses the network, and `task ci` never runs it.
 
 Contributions and feedback are welcome. Please adhere to our [Code of Conduct](./CODE_OF_CONDUCT.md).
 
@@ -196,7 +273,7 @@ Contributions and feedback are welcome. Please adhere to our [Code of Conduct](.
 
 ## Sources and Attribution
 
-- **Tide constituents, datums and prediction oracles**: NOAA CO-OPS (Center for Operational Oceanographic Products and Services), <https://tidesandcurrents.noaa.gov>. Public domain (`17 U.S.C. § 105`). See [`tide/stations/8469198/SOURCE.md`](./tide/stations/8469198/SOURCE.md) and [`tide/testdata/noaa/SOURCE.md`](./tide/testdata/noaa/SOURCE.md).
+- **Tide constituents, datums and prediction oracles**: NOAA CO-OPS (Center for Operational Oceanographic Products and Services), <https://tidesandcurrents.noaa.gov>. NOAA's data for US stations is a U.S. Government work (`17 U.S.C. § 105`, public domain). The pack also holds 23 stations that NOAA lists under a place other than a US state or territory (named by code or in words), such as Bermuda, Fiji and Mexico, or under no place, and for which NOAA does not state the status of the underlying observations. [`tide/noaa/SOURCE.md`](./tide/noaa/SOURCE.md) gives the retrieval URLs and date, the pack's SHA-256, a provenance and licence table that lists those stations, the stations without datums, and the stations skipped. The Stamford test data and the prediction oracles are described in [`tide/testdata/stations/8469198/SOURCE.md`](./tide/testdata/stations/8469198/SOURCE.md) and [`tide/testdata/noaa/SOURCE.md`](./tide/testdata/noaa/SOURCE.md).
 - **Star catalog**: Myers et al., *SKY2000 Master Catalog, Version 5* (NASA Goddard Space Flight Center; CDS/VizieR `V/145`), U.S. Federal Government work (`17 U.S.C. § 105`, public domain). Navigational star numbers follow *The Nautical Almanac* (USNO). See [`astro/stars/SOURCE.md`](./astro/stars/SOURCE.md).
 - **Planetary orbital elements**: E. M. Standish & J. G. Williams, NASA Jet Propulsion Laboratory (1800–2050 AD Keplerian elements, public domain).
 - **Astronomical reference values**: U.S. Naval Observatory Astronomical Applications Department, <https://aa.usno.navy.mil>, U.S. Government work. See [`astro/testdata/SOURCE.md`](./astro/testdata/SOURCE.md).

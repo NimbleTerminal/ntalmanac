@@ -108,8 +108,9 @@ func testHiLoHeights(t *testing.T, name string) {
 
 func TestHeightAtHiLo2026(t *testing.T) { testHiLoHeights(t, "hilo-2026.json") }
 
-// 2031 is mid-way through the 18.6-year nodal cycle from 2026, so it fails
-// if node factors f and u are wrong or applied with the wrong sign.
+// 2031 is about a quarter of the 18.6-year nodal cycle from 2026, far enough
+// that it fails if node factors f and u are wrong or applied with the wrong
+// sign.
 func TestHeightFarYear2031(t *testing.T) { testHiLoHeights(t, "hilo-2031.json") }
 
 func TestHeightFiniteFarDates(t *testing.T) {

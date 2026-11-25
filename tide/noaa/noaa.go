@@ -1,10 +1,12 @@
 // Copyright (c) 2026 Neomantra Corp.
 
-// Package noaa embeds every NOAA CO-OPS harmonic tide station as a tide pack.
-// SOURCE.md beside the pack records where and when the data was retrieved,
-// its provenance, and the stations left out. Importing this package adds the
-// pack, a few hundred kilobytes, to a binary; package tide alone embeds no
-// stations.
+// Package noaa embeds NOAA CO-OPS harmonic tide stations as a tide pack: the
+// ones NOAA publishes with usable constants, a mean sea level reference and
+// plausible datums. SOURCE.md beside the pack records where and when the data
+// was retrieved, its provenance, how many stations it holds of those NOAA
+// listed, and the stations left out, with the reason. Importing this package
+// adds the pack, a few hundred kilobytes, to a binary; package tide alone
+// embeds no stations.
 package noaa
 
 import (
