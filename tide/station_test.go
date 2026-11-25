@@ -4,6 +4,7 @@ package tide
 
 import (
 	"math"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -294,5 +295,121 @@ func TestParseNOAABadValues(t *testing.T) {
 	}
 	if _, ok := s.Datums[LAT]; ok || s.Datums[HAT] != 4.9 || len(s.Datums) != 2 {
 		t.Errorf("Datums = %v, want MSL and HAT only", s.Datums)
+	}
+}
+
+func TestParseNOAAStations(t *testing.T) {
+	data, err := stationFS.ReadFile("stations/8469198/station.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	infos, err := ParseNOAAStations(data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(infos) != 1 {
+		t.Fatalf("len = %d, want 1", len(infos))
+	}
+	got := infos[0]
+	want := StationInfo{
+		ID: "8469198", Name: "Stamford Harbor", Region: "CT",
+		Lat: 41.0383, Lon: -73.5467,
+		UTCOffset: -5 * time.Hour, ObservesDST: true,
+	}
+	if got != want {
+		t.Errorf("info = %+v, want %+v", got, want)
+	}
+
+	const st = `{"id":"1","name":"X","state":"Fiji","lat":-18,"lng":178,"timezonecorr":12,"observedst":false}`
+	for _, c := range []struct {
+		name, json string
+		want       []string // substrings of the error
+	}{
+		{"empty object", `{}`, []string{"no stations"}},
+		{"malformed", `{"stations":[`, nil},
+		{"empty id", `{"stations":[{"id":""}]}`, []string{"id"}},
+		{"latitude 91", `{"stations":[{"id":"1","lat":91,"lng":0,"timezonecorr":0}]}`, []string{"1", "latitude"}},
+		{"longitude 181", `{"stations":[{"id":"1","lat":0,"lng":181,"timezonecorr":0}]}`, []string{"1", "longitude"}},
+		{"missing position", `{"stations":[{"id":"1","timezonecorr":0}]}`, []string{"1", "lat"}},
+		{"offset -13", `{"stations":[{"id":"1","lat":0,"lng":0,"timezonecorr":-13}]}`, []string{"1", "timezonecorr"}},
+		{"offset 15", `{"stations":[{"id":"1","lat":0,"lng":0,"timezonecorr":15}]}`, []string{"1", "timezonecorr"}},
+		{"missing offset", `{"stations":[{"id":"1","lat":0,"lng":0}]}`, []string{"1", "timezonecorr"}},
+		{"fractional offset", `{"stations":[{"id":"1","lat":0,"lng":0,"timezonecorr":5.5}]}`, nil},
+		{"one bad of two", `{"stations":[` + st + `,{"id":"2","lat":95,"lng":0,"timezonecorr":0}]}`, []string{"2", "latitude"}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			infos, err := ParseNOAAStations([]byte(c.json))
+			if err == nil {
+				t.Fatalf("expected error, got %+v", infos)
+			}
+			for _, w := range c.want {
+				if !strings.Contains(err.Error(), w) {
+					t.Errorf("error %q does not mention %q", err, w)
+				}
+			}
+		})
+	}
+
+	// Bounds are inclusive; the state is kept as NOAA spells it, and may be empty.
+	infos, err = ParseNOAAStations([]byte(`{"stations":[` + st + `,{"id":"2","name":"Y","lat":-90,"lng":-180,"timezonecorr":-12},{"id":"3","lat":90,"lng":180,"timezonecorr":14}]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(infos) != 3 || infos[0].Region != "Fiji" || infos[0].UTCOffset != 12*time.Hour || infos[0].ObservesDST ||
+		infos[1].Region != "" || infos[1].UTCOffset != -12*time.Hour || infos[2].UTCOffset != 14*time.Hour {
+		t.Errorf("infos = %+v", infos)
+	}
+}
+
+func TestApplyInfo(t *testing.T) {
+	info := StationInfo{
+		ID: "8469198", Name: "Stamford Harbor", Region: "CT",
+		Lat: 41.0383, Lon: -73.5467, UTCOffset: -5 * time.Hour, ObservesDST: true,
+	}
+	var s Station
+	if err := s.ApplyInfo(info); err != nil {
+		t.Fatal(err)
+	}
+	if s.ID != info.ID || s.Name != info.Name || s.Region != "CT" || s.Lat != info.Lat || s.Lon != info.Lon ||
+		s.UTCOffset != -5*time.Hour || !s.ObservesDST {
+		t.Errorf("station = %+v", s)
+	}
+	// The same id is fine.
+	if err := s.ApplyInfo(info); err != nil {
+		t.Errorf("same id: %v", err)
+	}
+	other := info
+	other.ID = "1234567"
+	before := s
+	err := s.ApplyInfo(other)
+	if err == nil || !strings.Contains(err.Error(), "8469198") || !strings.Contains(err.Error(), "1234567") {
+		t.Fatalf("different id: err = %v, want one naming both ids", err)
+	}
+	if !reflect.DeepEqual(s, before) {
+		t.Errorf("station changed on error: %+v", s)
+	}
+}
+
+func TestStandardZone(t *testing.T) {
+	s := &Station{UTCOffset: -5 * time.Hour, ObservesDST: true}
+	z := s.StandardZone()
+	if got := time.Date(2026, 7, 1, 12, 0, 0, 0, z).UTC(); !got.Equal(time.Date(2026, 7, 1, 17, 0, 0, 0, time.UTC)) {
+		t.Errorf("noon in zone = %v UTC, want 17:00", got)
+	}
+	if z.String() != "UTC-05:00" {
+		t.Errorf("zone name = %q, want UTC-05:00", z)
+	}
+	if got := (&Station{UTCOffset: 12 * time.Hour}).StandardZone().String(); got != "UTC+12:00" {
+		t.Errorf("zone name = %q, want UTC+12:00", got)
+	}
+	if got := (&Station{}).StandardZone().String(); got != "UTC+00:00" {
+		t.Errorf("zone name = %q, want UTC+00:00", got)
+	}
+}
+
+func TestStamfordMetadata(t *testing.T) {
+	s := Stamford()
+	if s.Region != "CT" || s.UTCOffset != -5*time.Hour || !s.ObservesDST {
+		t.Errorf("region %q offset %v observesDST %v, want CT -5h true", s.Region, s.UTCOffset, s.ObservesDST)
 	}
 }

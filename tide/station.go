@@ -16,6 +16,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 )
 
 // NOAA datum (level) names, as the datums payload spells them. These are the
@@ -52,6 +53,98 @@ type Station struct {
 	Datums       map[string]float64 // levels in meters above station datum (STND), by NOAA name (see MLLW etc.)
 	Constituents []Constituent
 	Source       string // where the data came from
+
+	Region      string        // NOAA's "state" value as spelled: "CT", "Fiji", or "" (named Region because Station already has a State method)
+	UTCOffset   time.Duration // NOAA timezonecorr: fixed standard-time offset from UTC; no daylight saving
+	ObservesDST bool          // NOAA observedst: the place observes daylight saving
+}
+
+// StationInfo is the NOAA station-list metadata for one station: what
+// ParseNOAAStations reads and Station.ApplyInfo copies onto a Station.
+type StationInfo struct {
+	ID, Name, Region string
+	Lat, Lon         float64
+	UTCOffset        time.Duration
+	ObservesDST      bool
+}
+
+type noaaStationList struct {
+	Stations []struct {
+		ID           string   `json:"id"`
+		Name         string   `json:"name"`
+		State        string   `json:"state"`
+		Lat          *float64 `json:"lat"`
+		Lng          *float64 `json:"lng"`
+		TimezoneCorr *int     `json:"timezonecorr"`
+		ObserveDST   bool     `json:"observedst"`
+	} `json:"stations"`
+}
+
+// ParseNOAAStations parses a NOAA mdapi stations payload, either stations.json
+// or stations/{id}.json. Every station needs a non-empty id, a latitude within
+// ±90, a longitude within ±180, and an integer timezonecorr from -12 to 14
+// hours; a missing or null value is an error rather than 0. The state and
+// observedst values are optional ("" and false when absent). An empty list is
+// an error.
+func ParseNOAAStations(data []byte) ([]StationInfo, error) {
+	var l noaaStationList
+	if err := json.Unmarshal(data, &l); err != nil {
+		return nil, fmt.Errorf("tide: parse stations: %w", err)
+	}
+	if len(l.Stations) == 0 {
+		return nil, errors.New("tide: stations payload has no stations")
+	}
+	infos := make([]StationInfo, 0, len(l.Stations))
+	for i, s := range l.Stations {
+		if s.ID == "" {
+			return nil, fmt.Errorf("tide: station %d has no id", i)
+		}
+		if s.Lat == nil || s.Lng == nil {
+			return nil, fmt.Errorf("tide: station %s has a null or missing lat or lng", s.ID)
+		}
+		if !(math.Abs(*s.Lat) <= 90) {
+			return nil, fmt.Errorf("tide: station %s has out-of-range latitude %v", s.ID, *s.Lat)
+		}
+		if !(math.Abs(*s.Lng) <= 180) {
+			return nil, fmt.Errorf("tide: station %s has out-of-range longitude %v", s.ID, *s.Lng)
+		}
+		if s.TimezoneCorr == nil {
+			return nil, fmt.Errorf("tide: station %s has a null or missing timezonecorr", s.ID)
+		}
+		if *s.TimezoneCorr < -12 || *s.TimezoneCorr > 14 {
+			return nil, fmt.Errorf("tide: station %s has out-of-range timezonecorr %d (want -12 to 14)", s.ID, *s.TimezoneCorr)
+		}
+		infos = append(infos, StationInfo{
+			ID: s.ID, Name: s.Name, Region: s.State,
+			Lat: *s.Lat, Lon: *s.Lng,
+			UTCOffset:   time.Duration(*s.TimezoneCorr) * time.Hour,
+			ObservesDST: s.ObserveDST,
+		})
+	}
+	return infos, nil
+}
+
+// ApplyInfo copies info onto s. If s.ID is set and differs from info.ID it is
+// an error naming both, and s is left unchanged.
+func (s *Station) ApplyInfo(info StationInfo) error {
+	if s.ID != "" && s.ID != info.ID {
+		return fmt.Errorf("tide: station %q cannot take the metadata of station %q", s.ID, info.ID)
+	}
+	s.ID, s.Name, s.Region = info.ID, info.Name, info.Region
+	s.Lat, s.Lon = info.Lat, info.Lon
+	s.UTCOffset, s.ObservesDST = info.UTCOffset, info.ObservesDST
+	return nil
+}
+
+// StandardZone returns a fixed zone at UTCOffset, named like "UTC-05:00". It
+// has no daylight saving, whatever ObservesDST says.
+func (s *Station) StandardZone() *time.Location {
+	sign, d := '+', s.UTCOffset
+	if d < 0 {
+		sign, d = '-', -d
+	}
+	name := fmt.Sprintf("UTC%c%02d:%02d", sign, int(d/time.Hour), int(d%time.Hour/time.Minute))
+	return time.FixedZone(name, int(s.UTCOffset/time.Second))
 }
 
 type noaaHarcon struct {

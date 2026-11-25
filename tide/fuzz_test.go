@@ -59,6 +59,72 @@ func FuzzParseNOAA(f *testing.F) {
 	})
 }
 
+// FuzzParsePack feeds arbitrary bytes into ParsePack. It never panics, and an
+// accepted pack lists Len stations in strictly ascending id order with
+// in-range positions. Every station decodes with a finite MSL, finite heights
+// and ordered, alternating extremes, and the decoded stations encode again.
+func FuzzParsePack(f *testing.F) {
+	two, err := EncodePack(packTestStations(), testPackSource)
+	if err != nil {
+		f.Fatal(err)
+	}
+	empty, err := EncodePack(nil, "")
+	if err != nil {
+		f.Fatal(err)
+	}
+	f.Add(two)
+	f.Add(empty)
+	f.Add([]byte(nil))
+
+	ref := time.Date(2026, 6, 12, 12, 0, 0, 0, time.UTC)
+	f.Fuzz(func(t *testing.T, data []byte) {
+		p, err := ParsePack(data)
+		if err != nil {
+			return
+		}
+		infos := p.Stations()
+		if len(infos) != p.Len() {
+			t.Fatalf("Stations() has %d entries, Len() = %d", len(infos), p.Len())
+		}
+		stations := make([]*Station, 0, len(infos))
+		for i, info := range infos {
+			if i > 0 && info.ID <= infos[i-1].ID {
+				t.Fatalf("ids not strictly ascending: %q after %q", info.ID, infos[i-1].ID)
+			}
+			if !(math.Abs(info.Lat) <= 90) || !(math.Abs(info.Lon) <= 180) {
+				t.Fatalf("station %q has position %v, %v", info.ID, info.Lat, info.Lon)
+			}
+			st, err := p.Station(info.ID)
+			if err != nil {
+				t.Fatalf("Station(%q): %v", info.ID, err)
+			}
+			if msl, ok := st.Datums[MSL]; !ok || math.IsNaN(msl) || math.IsInf(msl, 0) {
+				t.Fatalf("station %q has invalid MSL: %v, ok=%v", info.ID, msl, ok)
+			}
+			h, err := st.Height(ref, MSL)
+			if err != nil || math.IsNaN(h) || math.IsInf(h, 0) {
+				t.Fatalf("station %q Height(MSL) = %v, err %v", info.ID, h, err)
+			}
+			evs, err := st.Extremes(ref, ref.Add(24*time.Hour), MSL)
+			if err != nil {
+				t.Fatalf("station %q Extremes(MSL): %v", info.ID, err)
+			}
+			for j, ev := range evs {
+				if math.IsNaN(ev.Height) || math.IsInf(ev.Height, 0) {
+					t.Fatalf("station %q extreme %d: %+v", info.ID, j, ev)
+				}
+				if j > 0 && (!ev.Time.After(evs[j-1].Time) || ev.Kind == evs[j-1].Kind) {
+					t.Fatalf("station %q extremes %d,%d not ordered/alternating: %+v, %+v", info.ID, j-1, j, evs[j-1], ev)
+				}
+			}
+			stations = append(stations, st)
+		}
+		if _, err := EncodePack(stations, p.Source()); err != nil {
+			t.Fatalf("EncodePack of the decoded stations: %v", err)
+		}
+	})
+}
+
 // FuzzTidePredictions checks Stamford Harbor tide height, state, and extreme
 // invariants across arbitrary instants, sub-second offsets, windows, and datums.
 func FuzzTidePredictions(f *testing.F) {

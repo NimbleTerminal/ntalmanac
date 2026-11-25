@@ -4,7 +4,6 @@ package tide
 
 import (
 	"embed"
-	"encoding/json"
 	"fmt"
 	"sync"
 )
@@ -49,24 +48,18 @@ func loadEmbedded(id string) (*Station, error) {
 	if err != nil {
 		return nil, fmt.Errorf("station %s: %w", id, err)
 	}
-	// station.json carries the name and position, which the other two lack.
+	// station.json carries the name, position, region and time zone, which the other two lack.
 	meta, err := read("station.json")
 	if err != nil {
 		return nil, err
 	}
-	var m struct {
-		Stations []struct {
-			ID   string  `json:"id"`
-			Name string  `json:"name"`
-			Lat  float64 `json:"lat"`
-			Lng  float64 `json:"lng"`
-		} `json:"stations"`
-	}
-	if err := json.Unmarshal(meta, &m); err != nil || len(m.Stations) != 1 || m.Stations[0].ID != id {
+	infos, err := ParseNOAAStations(meta)
+	if err != nil || len(infos) != 1 || infos[0].ID != id {
 		return nil, fmt.Errorf("station %s: bad station.json", id)
 	}
-	s.ID = id
-	s.Name, s.Lat, s.Lon = m.Stations[0].Name, m.Stations[0].Lat, m.Stations[0].Lng
+	if err := s.ApplyInfo(infos[0]); err != nil {
+		return nil, fmt.Errorf("station %s: %w", id, err)
+	}
 	s.Source = stamfordSource
 	return s, nil
 }
