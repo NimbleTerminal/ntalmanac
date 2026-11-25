@@ -79,9 +79,9 @@ tasks:
   # NOAA station data. The only task that uses the network.
 
   stations:update:
-    desc: 'Download every NOAA harmonic station, paced at one request a second (roughly 45 minutes), and rewrite the pack, its SOURCE.md and the Stamford test data'
+    desc: 'Download every NOAA harmonic station, paced at one request a second (roughly 45 minutes), and rewrite the pack, its SOURCE.md and the Stamford test data (flags after --, such as -- -cache DIR, or -- -offline -retrieved DATE -cache DIR to rebuild from the cache)'
     cmds:
-      - go run -mod=readonly ./cmd/ntstations
+      - go run -mod=readonly ./cmd/ntstations {{.CLI_ARGS}}
 
   ###############################################################################
   # Interactive Demos & Browser WebAssembly Gallery

@@ -33,12 +33,24 @@ var usStates = map[string]bool{
 	"AS": true, "GU": true, "MP": true, "PR": true, "VI": true,
 }
 
+// usNames are the state values that name the United States or one of its
+// territories in words.
+var usNames = map[string]bool{
+	"United States of America": true,
+	"American Samoa":           true,
+	"Guam":                     true,
+	"Northern Mariana Islands": true,
+	"Puerto Rico":              true,
+	"U.S. Virgin Islands":      true,
+	"Virgin Islands":           true,
+}
+
 // usState says whether NOAA's state value puts a station in the US group: a
-// USPS code of a state or territory, or "United States of America". The value
-// is taken as given; NOAA's "AS" also covers some stations in independent
-// Samoa.
+// USPS code of a state or territory, "United States of America", or a
+// territory's name. The value is taken as given; NOAA's "AS" also covers some
+// stations in independent Samoa.
 func usState(state string) bool {
-	return usStates[state] || state == "United States of America"
+	return usStates[state] || usNames[state]
 }
 
 // sourceMarkdown returns the SOURCE.md text for a pack of r.Stations: the

@@ -58,10 +58,12 @@ var limitHeaders = []string{
 }
 
 // options are build's pacing, caching and clock. None changes what build
-// returns apart from the counts of responses.
+// returns apart from the counts of responses, except that an offline build
+// fails where another would fetch.
 type options struct {
 	Interval time.Duration    // least time between the starts of any two requests, retries included; 0 for none
 	Cache    string           // directory keeping each response body for later builds; "" for none
+	Offline  bool             // use only responses in Cache and make no request; a miss is an error
 	Now      func() time.Time // the current time, for a Retry-After given as an HTTP date; nil ignores such dates
 }
 
@@ -103,7 +105,8 @@ type outcome struct {
 // three files are kept in Raw as served. A station that the list leaves
 // unusable, that tide.ParseNOAA rejects, that is not plausible, or that a pack
 // cannot store is skipped with the reason. A fetch failure, after retries,
-// fails the build, as does a cache file that cannot be written.
+// fails the build, as does a cache file that cannot be written. Offline, every
+// response comes from the cache, and one it lacks fails the build.
 func build(ctx context.Context, client *http.Client, base string, keepRaw []string, opt options) (*result, error) {
 	base = strings.TrimSuffix(base, "/")
 	ctx, cancel := context.WithCancel(ctx)
@@ -361,17 +364,27 @@ type fetcher struct {
 
 // get returns the body of u. With a cache, a body kept from an earlier build
 // is used instead of a request; a cache file that is missing, unreadable or
-// fails the payload checks is a miss. Otherwise get fetches u and keeps the
-// body in the cache.
+// fails the payload checks is a miss. Offline, a miss is an error naming u.
+// Otherwise get fetches u and keeps the body in the cache.
 func (f *fetcher) get(ctx context.Context, u, payload string) ([]byte, error) {
 	var cached string
 	if f.opt.Cache != "" {
 		cached = cacheFile(f.opt.Cache, u)
-		if body, err := os.ReadFile(cached); err == nil && checkPayload(body, payload) == nil {
+		body, err := os.ReadFile(cached)
+		if err == nil {
+			err = checkPayload(body, payload)
+		}
+		if err == nil {
 			f.responses.Add(1)
 			f.fromCache.Add(1)
 			return body, nil
 		}
+		if f.opt.Offline {
+			return nil, fmt.Errorf("offline, and the cache %s has no usable response for %s: %w", f.opt.Cache, u, err)
+		}
+	}
+	if f.opt.Offline {
+		return nil, fmt.Errorf("offline, and no cache to read %s from", u)
 	}
 	body, err := f.fetch(ctx, u, payload)
 	if err != nil {

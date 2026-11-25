@@ -11,8 +11,12 @@
 // four in flight. A full run makes about 2,750 requests and takes roughly 45
 // minutes at the default interval. With -cache, each response is also kept in
 // that directory and read back on a later run instead of being fetched, so a
-// run that was refused or interrupted resumes where it stopped. The pack and
-// SOURCE.md do not depend on the cache or the interval.
+// run that was refused or interrupted resumes where it stopped. With -offline
+// as well, every response comes from the cache and no request is made, so the
+// outputs can be rebuilt without the network. The pack and SOURCE.md do not
+// depend on the cache or the interval. They record the retrieval date
+// -retrieved gives, or today when a response was fetched; a run that fetched
+// nothing needs -retrieved.
 //
 // A station that NOAA's data leaves unusable is skipped and listed in
 // SOURCE.md with the reason. So is one whose datums do not fit its tide: among
@@ -21,13 +25,15 @@
 // MSL. A station whose constants NOAA publishes without datums is packed as
 // MSL-only, with heights relative to mean sea level, and listed in SOURCE.md.
 // A download that fails, after retries, writes no output file (the cache
-// keeps what was fetched).
+// keeps what was fetched), and neither does a pack that does not read back
+// with every station it was given.
 package main
 
 import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
@@ -43,6 +49,10 @@ import (
 // fixtureID is the station whose raw payloads -fixture refreshes.
 const fixtureID = "8469198"
 
+// encodePack encodes the pack. Tests replace it to check what update does
+// with a pack that does not read back.
+var encodePack = tide.EncodePack
+
 func main() {
 	os.Exit(run(context.Background(), os.Args[1:], os.Stderr, time.Now))
 }
@@ -50,11 +60,13 @@ func main() {
 // config is what the flags set.
 type config struct {
 	base, out, source, fixture string
+	retrieved                  time.Time // -retrieved, or zero
 	opt                        options
 }
 
-// run is the testable body of main. now gives the retrieval time recorded in
-// the pack and SOURCE.md, and the current time for Retry-After dates.
+// run is the testable body of main. now gives the retrieval date recorded in
+// the pack and SOURCE.md when -retrieved is absent, and the current time for
+// Retry-After dates.
 func run(ctx context.Context, args []string, stderr io.Writer, now func() time.Time) int {
 	c := config{opt: options{Now: now}}
 	fs := flag.NewFlagSet("ntstations", flag.ContinueOnError)
@@ -68,6 +80,17 @@ func run(ctx context.Context, args []string, stderr io.Writer, now func() time.T
 		"least time between the starts of any two requests, retries included (NOAA refuses a client that sends too fast)")
 	fs.StringVar(&c.opt.Cache, "cache", "",
 		"directory to keep each response in, and to read it back from on a later run instead of fetching it (empty: none)")
+	fs.BoolVar(&c.opt.Offline, "offline", false,
+		"read every response from -cache and make no request; a response the cache lacks is an error")
+	fs.Func("retrieved", "the date YYYY-MM-DD the data was retrieved, for the pack and SOURCE.md (default today, when anything is fetched; required when every response comes from -cache)",
+		func(v string) error {
+			t, err := time.Parse("2006-01-02", v)
+			if err != nil {
+				return errors.New("want YYYY-MM-DD")
+			}
+			c.retrieved = t
+			return nil
+		})
 	if err := fs.Parse(args); err != nil {
 		if err == flag.ErrHelp {
 			return 0
@@ -82,7 +105,11 @@ func run(ctx context.Context, args []string, stderr io.Writer, now func() time.T
 		fmt.Fprintf(stderr, "ntstations: -interval %v is negative\n", c.opt.Interval)
 		return 2
 	}
-	if err := update(ctx, stderr, now().UTC(), c); err != nil {
+	if c.opt.Offline && c.opt.Cache == "" {
+		fmt.Fprintln(stderr, "ntstations: -offline needs -cache, the directory to read the responses from")
+		return 2
+	}
+	if err := update(ctx, stderr, now, c); err != nil {
 		fmt.Fprintf(stderr, "ntstations: %v\n", err)
 		return 1
 	}
@@ -90,8 +117,9 @@ func run(ctx context.Context, args []string, stderr io.Writer, now func() time.T
 }
 
 // update downloads, builds and writes the pack, SOURCE.md and, unless
-// c.fixture is empty, the fixture station's raw files.
-func update(ctx context.Context, stderr io.Writer, retrieved time.Time, c config) error {
+// c.fixture is empty, the fixture station's raw files. The retrieval date is
+// c.retrieved, or today by now if a response was fetched.
+func update(ctx context.Context, stderr io.Writer, now func() time.Time, c config) error {
 	var keep []string
 	if c.fixture != "" {
 		keep = []string{fixtureID}
@@ -103,9 +131,25 @@ func update(ctx context.Context, stderr io.Writer, retrieved time.Time, c config
 	if len(r.Stations) == 0 {
 		return fmt.Errorf("no station to pack: all %d listed were skipped", len(r.Skipped))
 	}
-	pack, err := tide.EncodePack(r.Stations, "NOAA CO-OPS mdapi, retrieved "+retrieved.UTC().Format("2006-01-02")+"; see tide/noaa/SOURCE.md")
+	retrieved := c.retrieved
+	if retrieved.IsZero() {
+		if r.FromCache == r.Responses {
+			return fmt.Errorf("the data's retrieval date is unknown: all %d responses came from the cache; pass -retrieved YYYY-MM-DD, the date they were fetched", r.Responses)
+		}
+		retrieved = now()
+	}
+	pack, err := encodePack(r.Stations, "NOAA CO-OPS mdapi, retrieved "+retrieved.UTC().Format("2006-01-02")+"; see tide/noaa/SOURCE.md")
 	if err != nil {
 		return err
+	}
+	// Read the pack back as the library will, so that a pack it cannot read
+	// is never written.
+	p, err := tide.ParsePack(pack)
+	if err != nil {
+		return fmt.Errorf("the encoded pack does not parse: %w", err)
+	}
+	if p.Len() != len(r.Stations) {
+		return fmt.Errorf("the encoded pack holds %d stations, want %d", p.Len(), len(r.Stations))
 	}
 	sum := sha256.Sum256(pack)
 	files := []file{

@@ -22,9 +22,8 @@ Heights are meters; datum levels are relative to each station's station datum (S
 
 | Group | Stations | Operator or programme | Status |
 |---|---|---|---|
-| US states and territories | 1345 | COASTAL, COASTAL,Baruch, CaroC, FLDEP, Global, Global,COASTAL, Global,CaroC, Global,FLDEP, Global,StChas, Global,TOPEX, Global,USACE, Hydro, Hydro,COASTAL, Hydro,FLDEP, Hydro,USACE, NCDPSEM, NWLON, NWLON,COASTAL, NWLON,Global,NWS, NWLON,Global,USACE, NWLON,NWLORTS,PORTS, NWLON,PORTS, NWLORTS, NWLORTS,COASTAL, NWLORTS,TCOON, PORTS, PORTS,Global, PORTS,Hydro, PORTS,TCOON, PORTS,USACE, StChas, TCOON, USACE, VDatum | NOAA CO-OPS; U.S. Government work, 17 U.S.C. § 105 |
+| US states and territories | 1346 | COASTAL, COASTAL,Baruch, CaroC, FLDEP, Global, Global,COASTAL, Global,CaroC, Global,FLDEP, Global,StChas, Global,TOPEX, Global,USACE, Hydro, Hydro,COASTAL, Hydro,FLDEP, Hydro,USACE, NCDPSEM, NWLON, NWLON,COASTAL, NWLON,Global,NWS, NWLON,Global,USACE, NWLON,NWLORTS,PORTS, NWLON,PORTS, NWLORTS, NWLORTS,COASTAL, NWLORTS,TCOON, PORTS, PORTS,Global, PORTS,Hydro, PORTS,TCOON, PORTS,USACE, StChas, TCOON, USACE, VDatum | NOAA CO-OPS; U.S. Government work, 17 U.S.C. § 105 |
 | (not stated) | 1732417 Fare Ute Point; 9991475 Guayaquil | not stated | Served by NOAA CO-OPS; status of the underlying observations not stated |
-| American Samoa | 1770000 Pago Pago, American Samoa | NWLON | Served by NOAA CO-OPS; status of the underlying observations not stated |
 | Antigua and Barbuda | 9761115 Barbuda | COASTAL | Served by NOAA CO-OPS; status of the underlying observations not stated |
 | Bahamas | 9710441 Settlement Point | Global | Served by NOAA CO-OPS; status of the underlying observations not stated |
 | Bermuda | 2695535 Bermuda Biological Station; 2695540 Bermuda, St. Georges Island | Global | Served by NOAA CO-OPS; status of the underlying observations not stated |

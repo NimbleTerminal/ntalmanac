@@ -875,7 +875,11 @@ func TestUSState(t *testing.T) {
 	for state, want := range map[string]bool{
 		"CT": true, "HI": true, "DC": true, "AS": true, "GU": true, "MP": true, "PR": true, "VI": true,
 		"United States of America": true,
-		"Samoa":                    false, "": false, "ct": false, "UM": false, "FM": false, "Fiji": false,
+		// The territories spelled out.
+		"American Samoa": true, "Guam": true, "Puerto Rico": true, "Northern Mariana Islands": true,
+		"U.S. Virgin Islands": true, "Virgin Islands": true,
+		"Samoa": false, "": false, "ct": false, "UM": false, "FM": false, "Fiji": false,
+		"american samoa": false, "British Virgin Islands": false,
 	} {
 		if got := usState(state); got != want {
 			t.Errorf("usState(%q) = %v, want %v", state, got, want)
@@ -1001,6 +1005,106 @@ func readFile(t *testing.T, name string) []byte {
 	return b
 }
 
+// noRequests is a transport that fails the test if a request is made.
+type noRequests struct{ t *testing.T }
+
+func (n noRequests) RoundTrip(r *http.Request) (*http.Response, error) {
+	n.t.Errorf("request for %s, want none", r.URL)
+	return nil, fmt.Errorf("no request may be made: %s", r.URL)
+}
+
+// TestBuildOffline checks that an offline build reads every response from the cache, makes no
+// request, and fails on a response the cache lacks or holds unusable, naming its URL.
+func TestBuildOffline(t *testing.T) {
+	ctx := context.Background()
+	f := newFakeNOAA(t, threeStations(t))
+	keep := []string{stamfordID}
+	dir := t.TempDir()
+	online, err := build(ctx, f.srv.Client(), f.base, keep, options{Cache: dir})
+	if err != nil {
+		t.Fatal(err)
+	}
+	client := &http.Client{Transport: noRequests{t}}
+	offline, err := build(ctx, client, f.base, keep, options{Cache: dir, Offline: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if offline.Responses != 8 || offline.FromCache != 8 {
+		t.Errorf("offline build used %d responses, %d from the cache; want 8, 8", offline.Responses, offline.FromCache)
+	}
+	sameBuild(t, online, offline)
+
+	for _, tc := range []struct {
+		name  string
+		uri   string
+		spoil func(path string) error
+	}{
+		{"missing", apiPath + "/stations/1778000/datums.json?units=metric", os.Remove},
+		{"corrupt", apiPath + "/stations/8469198/harcon.json?units=metric", func(path string) error {
+			return os.WriteFile(path, []byte(`{"error":{"message":"x"}}`), 0o644)
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			spoilt := t.TempDir()
+			entries, err := os.ReadDir(dir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, e := range entries {
+				if err := os.WriteFile(filepath.Join(spoilt, e.Name()), readFile(t, filepath.Join(dir, e.Name())), 0o644); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := tc.spoil(cacheFile(spoilt, f.url(tc.uri))); err != nil {
+				t.Fatal(err)
+			}
+			_, err = build(ctx, &http.Client{Transport: noRequests{t}}, f.base, keep, options{Cache: spoilt, Offline: true})
+			if err == nil || !strings.Contains(err.Error(), f.url(tc.uri)) || !strings.Contains(err.Error(), "offline") {
+				t.Errorf("offline build with the response for %s %s: error %v, want one naming the URL and offline", tc.uri, tc.name, err)
+			}
+		})
+	}
+}
+
+// encodePackAs replaces encodePack for the rest of the test.
+func encodePackAs(t *testing.T, fn func([]*tide.Station, string) ([]byte, error)) {
+	orig := encodePack
+	encodePack = fn
+	t.Cleanup(func() { encodePack = orig })
+}
+
+// TestRunChecksPack checks that a pack that does not parse back, or holds another number of
+// stations than were packed, fails the run before anything is written.
+func TestRunChecksPack(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		encode func(st []*tide.Station, source string) ([]byte, error)
+		errHas string
+	}{
+		{"does not parse", func(st []*tide.Station, source string) ([]byte, error) {
+			b, err := tide.EncodePack(st, source)
+			return b[:len(b)-1], err
+		}, "the encoded pack does not parse"},
+		{"a station short", func(st []*tide.Station, source string) ([]byte, error) {
+			return tide.EncodePack(st[:len(st)-1], source)
+		}, "the encoded pack holds 1 stations, want 2"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			encodePackAs(t, tc.encode)
+			f := newFakeNOAA(t, []fakeStation{stamfordAs(t, stamfordID), stamfordAs(t, "8000003")})
+			dir := t.TempDir()
+			out, source := filepath.Join(dir, "stations.ntpack"), filepath.Join(dir, "SOURCE.md")
+			code, stderr := runTool(t, f, out, source, filepath.Join(dir, "fixture"))
+			if code != 1 || !strings.Contains(stderr, tc.errHas) {
+				t.Errorf("exit %d, stderr %q; want 1 and an error mentioning %q", code, stderr, tc.errHas)
+			}
+			if entries, err := os.ReadDir(dir); err != nil || len(entries) != 0 {
+				t.Errorf("directory holds %v (%v), want nothing written", entries, err)
+			}
+		})
+	}
+}
+
 func runTool(t *testing.T, f *fakeNOAA, out, source, fixture string, extra ...string) (code int, stderr string) {
 	t.Helper()
 	var buf bytes.Buffer
@@ -1110,33 +1214,88 @@ func TestRunWritesNothing(t *testing.T) {
 }
 
 // TestRunCache checks that a run from the cache makes no request and writes
-// the same pack and SOURCE.md, whatever the interval.
+// the same pack and SOURCE.md, whatever the interval, given the retrieval
+// date; without it the date is unknown and the run writes nothing.
 func TestRunCache(t *testing.T) {
 	f := newFakeNOAA(t, threeStations(t))
 	cache := t.TempDir()
-	runOnce := func(interval string) (pack, md []byte, stderr string) {
+	runOnce := func(extra ...string) (pack, md []byte, stderr string) {
 		dir := t.TempDir()
 		out, source := filepath.Join(dir, "stations.ntpack"), filepath.Join(dir, "SOURCE.md")
-		code, stderr := runTool(t, f, out, source, filepath.Join(dir, "fixture"), "-cache", cache, "-interval", interval)
+		code, stderr := runTool(t, f, out, source, filepath.Join(dir, "fixture"), append([]string{"-cache", cache}, extra...)...)
 		if code != 0 {
-			t.Fatalf("exit %d, stderr %q", code, stderr)
+			t.Fatalf("%q: exit %d, stderr %q", extra, code, stderr)
 		}
 		return readFile(t, out), readFile(t, source), stderr
 	}
-	pack1, md1, stderr1 := runOnce("0")
+	pack1, md1, stderr1 := runOnce("-interval", "0")
 	if want := "8 responses, 0 from the cache"; !strings.Contains(stderr1, want) {
 		t.Errorf("first run: stderr %q lacks %q", stderr1, want)
 	}
 	f.swapBodies(nil) // from now on every request fails
-	pack2, md2, stderr2 := runOnce("1ms")
-	if want := "8 responses, 8 from the cache"; !strings.Contains(stderr2, want) {
-		t.Errorf("second run: stderr %q lacks %q", stderr2, want)
+
+	dir := t.TempDir()
+	code, stderr := runTool(t, f, filepath.Join(dir, "stations.ntpack"), filepath.Join(dir, "SOURCE.md"), filepath.Join(dir, "fixture"), "-cache", cache)
+	if code != 1 || !strings.Contains(stderr, "retrieval date is unknown") || !strings.Contains(stderr, "-retrieved") {
+		t.Errorf("from the cache without -retrieved: exit %d, stderr %q; want 1 and to pass -retrieved", code, stderr)
+	}
+	if entries, err := os.ReadDir(dir); err != nil || len(entries) != 0 {
+		t.Errorf("from the cache without -retrieved: directory holds %v (%v), want nothing written", entries, err)
+	}
+
+	for _, extra := range [][]string{
+		{"-interval", "1ms", "-retrieved", "2026-11-24"},
+		{"-offline", "-retrieved", "2026-11-24"},
+	} {
+		pack2, md2, stderr2 := runOnce(extra...)
+		if want := "8 responses, 8 from the cache"; !strings.Contains(stderr2, want) {
+			t.Errorf("%q: stderr %q lacks %q", extra, stderr2, want)
+		}
+		if !bytes.Equal(pack1, pack2) || !bytes.Equal(md1, md2) {
+			t.Errorf("%q: the run from the cache wrote a different pack or SOURCE.md:\n%s\n---\n%s", extra, md1, md2)
+		}
 	}
 	if n := f.requests(); n != 0 {
-		t.Errorf("second run made %d requests, want none", n)
+		t.Errorf("the runs from the cache made %d requests, want none", n)
 	}
-	if !bytes.Equal(pack1, pack2) || !bytes.Equal(md1, md2) {
-		t.Errorf("the run from the cache wrote a different pack or SOURCE.md:\n%s\n---\n%s", md1, md2)
+}
+
+// TestRunRetrieved checks that -retrieved, not today, is the date a run that
+// fetches records.
+func TestRunRetrieved(t *testing.T) {
+	f := newFakeNOAA(t, threeStations(t))
+	dir := t.TempDir()
+	out, source := filepath.Join(dir, "stations.ntpack"), filepath.Join(dir, "SOURCE.md")
+	if code, stderr := runTool(t, f, out, source, filepath.Join(dir, "fixture"), "-retrieved", "2026-01-02"); code != 0 {
+		t.Fatalf("exit %d, stderr %q", code, stderr)
+	}
+	p, err := tide.ParsePack(readFile(t, out))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, want := p.Source(), "NOAA CO-OPS mdapi, retrieved 2026-01-02; see tide/noaa/SOURCE.md"; got != want {
+		t.Errorf("pack source %q, want %q", got, want)
+	}
+	if md := readFile(t, source); !bytes.Contains(md, []byte("retrieved 2026-01-02 from")) || bytes.Contains(md, []byte("2026-11-24")) {
+		t.Errorf("SOURCE.md does not record 2026-01-02 alone:\n%s", md)
+	}
+}
+
+func TestRunBadFlags(t *testing.T) {
+	for _, tc := range []struct {
+		args   []string
+		errHas string
+	}{
+		{[]string{"-retrieved", "2026-13-01"}, "-retrieved: want YYYY-MM-DD"},
+		{[]string{"-retrieved", "24/11/2026"}, "-retrieved: want YYYY-MM-DD"},
+		{[]string{"-retrieved", ""}, "-retrieved: want YYYY-MM-DD"},
+		{[]string{"-offline"}, "-offline needs -cache"},
+		{[]string{"-offline", "-cache", ""}, "-offline needs -cache"},
+	} {
+		var stderr bytes.Buffer
+		if code := run(context.Background(), tc.args, &stderr, time.Now); code != 2 || !strings.Contains(stderr.String(), tc.errHas) {
+			t.Errorf("%q: exit %d, stderr %q; want 2 and a message mentioning %q", tc.args, code, stderr.String(), tc.errHas)
+		}
 	}
 }
 
