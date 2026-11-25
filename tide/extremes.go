@@ -66,12 +66,29 @@ const (
 // whenever they are at least about a minute apart (closer pairs, a
 // sub-millimeter ripple on a stand, may be reported as one or missed).
 //
-// Height steps at 00:00 UTC on January 1 (see Height), so each sample
-// interval is evaluated with one year's constants and the step alone is never
-// an extreme. A turning point within a few minutes of that instant lies on
-// opposite sides of it in the two years' curves, which would show it twice or
-// not at all; it is reported once, as the old year's extreme when that falls
-// before the boundary and otherwise at the boundary itself.
+// Height steps at 00:00 UTC on January 1 (see Height), and each sample
+// interval is evaluated with one year's constants. Across that step:
+//   - The events are the same whatever the range, which only selects them,
+//     and they alternate in kind.
+//   - The step is reported only where the rate reverses across it, as a
+//     turning point at exactly 00:00:00. Its height is the higher of the two
+//     years' heights there for a high and the lower for a low, so a high
+//     there is never lower than the lows beside it, nor a low higher than the
+//     highs.
+//   - Where each year's curve also turns the other way within ten minutes of
+//     the boundary, the two years place one turning point either side of it;
+//     it is reported once, as the old year's extreme.
+//
+// Where the step (millimeters to a few centimeters) is comparable to the rise
+// or fall between extremes, at a stand or a station with a weak tide, two
+// things are not guaranteed:
+//   - That a turning point is reported once. One at 00:00:00 can have an
+//     extreme of the other kind beside it, more than ten minutes away and
+//     within the step of its height: one high or low water shown as two or
+//     three events.
+//   - That a high and a low either side of the boundary, one in each year's
+//     curve, are in order. The high is lower than the low when the step is
+//     larger than the fall between them (and the reverse for a rise).
 func (s *Station) Extremes(from, to time.Time, datum string) ([]Event, error) {
 	if from.After(to) {
 		return nil, fmt.Errorf("tide: Extremes range is reversed: from %s is after to %s", from.UTC().Format(time.RFC3339), to.UTC().Format(time.RFC3339))
@@ -143,13 +160,21 @@ func (s *Station) Extremes(from, to time.Time, datum string) ([]Event, error) {
 		b := a.Add(scanStep)
 		if y := a.Year(); y != yt.start.Year() {
 			// a is January 1 00:00 and ra is still the old year's rate there.
+			old := yt
 			yt = yearConstants(y)
 			k = slopeBound(yt)
 			rOld := ra
 			ra = rate(yt, a)
 			if crosses(rOld, ra) {
-				h, _, _ := s.harmonic(yt, a)
-				found = append(found, root{Event: Event{Time: a, Height: h - off, Kind: kindOf(rOld)}, step: true})
+				// The stepped curve turns at a. Its height there is the side
+				// that makes it an extreme: the higher for a high.
+				hOld, _, _ := s.harmonic(old, a)
+				hNew, _, _ := s.harmonic(yt, a)
+				kind, h := kindOf(rOld), math.Max(hOld, hNew)
+				if kind == Low {
+					h = math.Min(hOld, hNew)
+				}
+				found = append(found, root{Event: Event{Time: a, Height: h - off, Kind: kind}, step: true})
 			}
 		}
 		rb := rate(yt, b) // within a's year, even when b is January 1 00:00

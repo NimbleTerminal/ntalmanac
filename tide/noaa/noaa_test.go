@@ -6,11 +6,16 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"flag"
+	"fmt"
 	"math"
 	"os"
 	"regexp"
+	"runtime"
+	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -313,6 +318,187 @@ func TestPackStationsMatchNOAA(t *testing.T) {
 			t.Logf("%s: %d extremes, max |Δt| %v, max |Δh| %.4f m", label, len(want), maxDt, maxDh)
 		})
 	}
+}
+
+var allYears = flag.Bool("all-years", false, "TestYearBoundaries: check every January 1 from 1990 through 2060, not a spread of them")
+
+// boundaryYears are the years whose January 1 TestYearBoundaries checks: every one from 1990
+// through 2060 with -all-years, and otherwise every tenth and the six from 2026.
+func boundaryYears() []int {
+	var years []int
+	for y := 1990; y <= 2060; y++ {
+		if *allYears || y%10 == 0 || y >= 2026 && y <= 2031 {
+			years = append(years, y)
+		}
+	}
+	return years
+}
+
+// boundaryCheck is what checkBoundary found about one station's events across one January 1.
+type boundaryCheck struct {
+	problems []string
+	across   []string // adjacent extremes out of order in height, one in each year's curve
+	atB      int      // events at exactly 00:00:00 UTC on January 1
+	atBNear  int      // of those, ones with a neighbour within 2 hours
+}
+
+// checkBoundary checks s's extremes over 13 hours either side of b, 00:00 UTC on a January 1,
+// about its default datum: they alternate in kind, no high is lower than an adjacent low or low
+// higher than an adjacent high, splitting the range near b gives the same events, and State at b
+// has a Prev and a Next of different kinds. A high and a low out of order that lie either side of
+// b, one in each year's curve, are the exception Extremes documents: they are listed in across,
+// not as problems.
+func checkBoundary(s *tide.Station, b time.Time) boundaryCheck {
+	var c boundaryCheck
+	where := fmt.Sprintf("station %s %s, %s: ", s.ID, s.Name, b.Format("2006-01-02"))
+	fail := func(format string, args ...any) { c.problems = append(c.problems, where+fmt.Sprintf(format, args...)) }
+	datum := s.DefaultDatum()
+	from, to := b.Add(-13*time.Hour), b.Add(13*time.Hour)
+	evs, err := s.Extremes(from, to, datum)
+	if err != nil {
+		fail("Extremes: %v", err)
+		return c
+	}
+	for i, e := range evs {
+		if i > 0 {
+			p := evs[i-1]
+			if e.Kind == p.Kind {
+				fail("%v then %v: not alternating", p, e)
+			}
+			if e.Kind == tide.High && e.Height < p.Height || e.Kind == tide.Low && e.Height > p.Height {
+				msg := fmt.Sprintf("%v then %v: a high lower than the low beside it", p, e)
+				if p.Time.Before(b) && e.Time.After(b) {
+					c.across = append(c.across, where+msg)
+				} else {
+					fail("%s", msg)
+				}
+			}
+		}
+		if e.Time.Equal(b) {
+			// The step's height is the side that makes it an extreme. Just before b is the
+			// old year's curve, to within the rate times a nanosecond.
+			hOld, errOld := s.Height(b.Add(-time.Nanosecond), datum)
+			hNew, errNew := s.Height(b, datum)
+			want, side := math.Max(hOld, hNew), "higher"
+			if e.Kind == tide.Low {
+				want, side = math.Min(hOld, hNew), "lower"
+			}
+			if errOld != nil || errNew != nil || math.Abs(e.Height-want) > 1e-9 {
+				fail("%v at the boundary: height %v, want the %s of the old year's %v and the new year's %v (%v, %v)",
+					e, e.Height, side, hOld, hNew, errOld, errNew)
+			}
+			c.atB++
+			if i > 0 && b.Sub(evs[i-1].Time) < 2*time.Hour || i+1 < len(evs) && evs[i+1].Time.Sub(b) < 2*time.Hour {
+				c.atBNear++
+			}
+		}
+	}
+	for _, cut := range []time.Duration{-10 * time.Minute, -time.Second, 0, time.Second, 10 * time.Minute} {
+		lo, err := s.Extremes(from, b.Add(cut), datum)
+		if err != nil {
+			fail("Extremes: %v", err)
+			return c
+		}
+		hi, err := s.Extremes(b.Add(cut), to, datum)
+		if err != nil {
+			fail("Extremes: %v", err)
+			return c
+		}
+		if split := append(lo, hi...); !sameEvents(split, evs) {
+			fail("split at %v gives %v, the whole range %v", cut, split, evs)
+		}
+	}
+	st, err := s.State(b, datum)
+	switch {
+	case err != nil:
+		fail("State: %v", err)
+	case st.Prev.Kind == st.Next.Kind:
+		fail("State: Prev %v and Next %v are the same kind", st.Prev, st.Next)
+	}
+	return c
+}
+
+func sameEvents(a, b []tide.Event) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		if !a[i].Time.Equal(b[i].Time) || a[i].Height != b[i].Height || a[i].Kind != b[i].Kind {
+			return false
+		}
+	}
+	return true
+}
+
+// TestYearBoundaries checks every packed station across 00:00 UTC on January 1 of
+// boundaryYears(), where each year's constants make the height curve step (see checkBoundary).
+// It logs the pairs out of order in height either side of a boundary that Extremes allows, how
+// many events fall exactly on a boundary, and how many of those have a neighbour within two hours.
+// Under the race detector, unless -all-years is given, it checks every twentieth station only:
+// enough to run the checks concurrently, in a time CI allows.
+func TestYearBoundaries(t *testing.T) {
+	infos := Pack().Stations()
+	if raceDetector && !*allYears {
+		var sample []tide.StationInfo
+		for i := 0; i < len(infos); i += 20 {
+			sample = append(sample, infos[i])
+		}
+		infos = sample
+	}
+	years := boundaryYears()
+	jobs := make(chan string)
+	var (
+		mu               sync.Mutex
+		problems, across []string
+		atB, near        int
+		wg               sync.WaitGroup
+	)
+	for range runtime.GOMAXPROCS(0) {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for id := range jobs {
+				s, err := Station(id)
+				if err != nil {
+					mu.Lock()
+					problems = append(problems, err.Error())
+					mu.Unlock()
+					continue
+				}
+				for _, y := range years {
+					c := checkBoundary(s, time.Date(y, 1, 1, 0, 0, 0, 0, time.UTC))
+					mu.Lock()
+					problems, across = append(problems, c.problems...), append(across, c.across...)
+					atB, near = atB+c.atB, near+c.atBNear
+					mu.Unlock()
+				}
+			}
+		}()
+	}
+	for _, info := range infos {
+		jobs <- info.ID
+	}
+	close(jobs)
+	wg.Wait()
+
+	sort.Strings(problems)
+	for i, p := range problems {
+		if i == 30 {
+			t.Errorf("... and %d more", len(problems)-i)
+			break
+		}
+		t.Error(p)
+	}
+	sort.Strings(across)
+	for i, p := range across {
+		if i == 5 {
+			t.Logf("... and %d more", len(across)-i)
+			break
+		}
+		t.Log(p)
+	}
+	t.Logf("%d stations × %d January 1s (%d–%d): %d problems; %d pairs out of order either side of a boundary; %d events at exactly 00:00:00, %d of them with a neighbour within 2 h",
+		len(infos), len(years), years[0], years[len(years)-1], len(problems), len(across), atB, near)
 }
 
 func TestNearestKnownPlaces(t *testing.T) {
