@@ -12,6 +12,13 @@
 // hundredths of a degree, planet positions to under 0.02°, and navigational star positions to
 // under 0.003°.
 //
+// The package also finds the equinoxes and solstices of a year (Seasons), the instants of the
+// Moon's primary phases (MoonPhases) and of its perigees and apogees (MoonApsides), and places
+// the Sun, Moon and planets on the ecliptic (SunEcliptic, MoonEcliptic, PlanetEcliptic). An
+// Ecliptic place has a sign in the tropical zodiac, a sign in a sidereal zodiac under a named
+// ayanamsa, and the IAU constellation actually behind it; the three usually differ. The signs
+// are conventions with no accuracy to measure; the constellation boundaries are the IAU's.
+//
 // Latitudes are degrees north and longitudes degrees east (west is negative). Angles are degrees.
 // Returned times are UTC.
 package astro

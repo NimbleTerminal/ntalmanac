@@ -143,3 +143,134 @@ func FuzzStarRGB(f *testing.F) {
 		}
 	})
 }
+
+// FuzzAlmanac exercises the ecliptic places, the zodiac signs and constellations, the seasons,
+// and the Moon's phase and apsis finders over arbitrary instants.
+func FuzzAlmanac(f *testing.F) {
+	f.Add(int64(1781289420), 30)
+	f.Add(int64(0), 1)
+	f.Add(int64(-2208988800), 400)
+	f.Add(int64(4102444800), 0)
+
+	const minUnix = -62135596800 // 0001-01-01T00:00:00Z
+	const maxUnix = 253402300799 // 9999-12-31T23:59:59Z
+
+	f.Fuzz(func(t *testing.T, unixSec int64, days int) {
+		if unixSec < minUnix || unixSec > maxUnix || days < 0 || days > 400 {
+			return
+		}
+		at := time.Unix(unixSec, 0).UTC()
+		places := []Ecliptic{SunEcliptic(at), MoonEcliptic(at)}
+		for _, name := range []PlanetName{Mercury, Venus, Mars, Jupiter, Saturn} {
+			e, err := PlanetEcliptic(name, at)
+			if err != nil {
+				t.Fatal(err)
+			}
+			places = append(places, e)
+		}
+		for _, e := range places {
+			if !(e.Longitude >= 0 && e.Longitude < 360) || !(e.Latitude >= -90 && e.Latitude <= 90) {
+				t.Fatalf("ecliptic place %+v at %v", e, at)
+			}
+			signs := []Sign{e.TropicalSign()}
+			for _, a := range []Ayanamsa{Lahiri, FaganBradley, Raman, Krishnamurti} {
+				s, err := e.SiderealSign(a, at)
+				if err != nil {
+					t.Fatal(err)
+				}
+				signs = append(signs, s)
+			}
+			for _, s := range signs {
+				if s.Index < 0 || s.Index > 11 || s.Name != signNames[s.Index] || !(s.Degrees >= 0 && s.Degrees < 30) {
+					t.Fatalf("sign %+v at %v", s, at)
+				}
+			}
+		}
+		if d := MoonDistance(at); !(d > 350000 && d < 410000) {
+			t.Fatalf("MoonDistance %v at %v", d, at)
+		}
+		if s, err := Seasons(at.Year()); err == nil {
+			for k := 1; k < 4; k++ {
+				if !s[k].Time.After(s[k-1].Time) {
+					t.Fatalf("seasons of %d are out of order: %+v", at.Year(), s)
+				}
+			}
+		} else if at.Year() >= 1000 && at.Year() <= 3000 {
+			t.Fatal(err)
+		}
+
+		to := at.Add(time.Duration(days) * 24 * time.Hour)
+		phases, err := MoonPhases(at, to)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for i, p := range phases {
+			if p.Time.Before(at) || !p.Time.Before(to) || (i > 0 && !p.Time.After(phases[i-1].Time)) {
+				t.Fatalf("phase %d of %v in [%v, %v)", i, phases, at, to)
+			}
+		}
+		apsides, err := MoonApsides(at, to)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for i, a := range apsides {
+			if a.Time.Before(at) || !a.Time.Before(to) || (i > 0 && !a.Time.After(apsides[i-1].Time)) ||
+				(a.Kind != Perigee && a.Kind != Apogee) {
+				t.Fatalf("apsis %d of %v in [%v, %v)", i, apsides, at, to)
+			}
+		}
+	})
+}
+
+// FuzzParseConstellationTable feeds arbitrary bytes to the parser of caller-supplied boundary
+// tables. It must never panic; a table it accepts has well-formed rows ending in the south polar
+// cap, so every position on the sky falls in one of the table's own constellations.
+func FuzzParseConstellationTable(f *testing.F) {
+	f.Add([]byte("# synthetic\n0 12 0 Ori\n0 24 -90 Oct\n"), 90.0, 30.0)
+	f.Add([]byte("0.0000 24.0000  88.0000 UMi\n  8.0000 14.5000  86.5000 UMi\n  0.0000 24.0000 -90.0000 Oct"), 0.0, 90.0)
+	f.Add([]byte(""), 0.0, 0.0)
+	f.Add([]byte("0 24 0 Ori"), 359.999, -90.0)
+	f.Add([]byte("0 24 NaN Ori\n0 24 -90 Oct"), 180.0, 0.0)
+	f.Add([]byte("0 25 -90 Oct\r\n\x00"), -720.5, 45.0)
+
+	f.Fuzz(func(t *testing.T, data []byte, ra, dec float64) {
+		table, err := ParseConstellationTable(data)
+		if err != nil {
+			if table != nil {
+				t.Fatalf("ParseConstellationTable returned a table with error %v", err)
+			}
+			return
+		}
+		if table == nil || len(table.rows) == 0 {
+			t.Fatal("ParseConstellationTable accepted input and returned no rows")
+		}
+		known := map[string]bool{}
+		for i, r := range table.rows {
+			known[r.con.Abbr] = true
+			if len(r.con.Abbr) != 3 || r.con.Name == "" ||
+				!(r.raLow >= 0 && r.raLow < r.raHigh && r.raHigh <= 24) || !(r.decLow >= -90 && r.decLow <= 90) {
+				t.Fatalf("accepted row %d: %+v", i, r)
+			}
+			if i > 0 && r.decLow > table.rows[i-1].decLow {
+				t.Fatalf("accepted row %d above the row before it: %+v", i, r)
+			}
+		}
+		if last := table.rows[len(table.rows)-1]; last.raLow != 0 || last.raHigh != 24 || last.decLow != -90 {
+			t.Fatalf("accepted a table that does not end in the south polar cap: %+v", last)
+		}
+		if math.IsNaN(ra) || math.IsInf(ra, 0) || !(dec >= -90 && dec <= 90) {
+			return
+		}
+		at := time.Date(2026, 6, 12, 19, 27, 0, 0, time.UTC)
+		for _, got := range []Constellation{
+			table.ConstellationJ2000(ra, dec),
+			table.ConstellationOfDate(ra, dec, at),
+			table.StarConstellation(Star{RA: ra, Dec: dec}),
+			table.Constellation(Ecliptic{Longitude: ra, Latitude: dec}, at),
+		} {
+			if !known[got.Abbr] || got.Name == "" {
+				t.Fatalf("(%v, %v) is in %+v, which is not a constellation of the table", ra, dec, got)
+			}
+		}
+	})
+}
