@@ -6,7 +6,7 @@ import { ActionController } from '../web/booba/actions.js';
 import { encodeKey } from '../web/booba/key_encoder.js';
 
 const root = path.resolve(import.meta.dirname, '..', 'web');
-const demos = ['tidechart', 'skydome', 'celnav'];
+const demos = ['tidechart', 'skydome', 'celnav', 'zodiac'];
 
 const requiredFiles = [
   'index.html',

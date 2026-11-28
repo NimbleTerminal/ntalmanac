@@ -101,6 +101,11 @@ tasks:
     cmds:
       - go -C examples run ./celnav
 
+  run-zodiac:
+    desc: 'Run the zodiac, seasons and moon almanac TUI'
+    cmds:
+      - go -C examples run ./zodiac
+
   screenshots:
     desc: 'Regenerate docs/images/*.png screenshots from example render tests'
     cmds:
@@ -110,7 +115,7 @@ tasks:
     desc: 'Compile WASM demos and assemble the static browser gallery in web/'
     cmds:
       - mkdir -p web/demos
-      - for: ['tidechart', 'skydome', 'celnav']
+      - for: ['tidechart', 'skydome', 'celnav', 'zodiac']
         cmd: GOOS=js GOARCH=wasm go -C examples build -mod=readonly -trimpath -ldflags='-s -w' -o ../web/demos/{{.ITEM}}.wasm ./{{.ITEM}}
       - go -C examples tool booba-assets --no-index ../web
       - cp LICENSE web/LICENSE

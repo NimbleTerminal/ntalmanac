@@ -9,7 +9,7 @@ const DEMOS = {
   tidechart: {
     title: 'Tide Chart',
     wasm: 'demos/tidechart.wasm',
-    help: 'Click or drag the tide curve to scrub time, scroll to step hours, click the Moon card to cycle datums, or use the action bar.',
+    help: 'Arrow keys or drag scrub time, n jumps to the next tide, s selects a station, d cycles its datums, w the window; or click the curve, the Moon card, and the action bar.',
   },
   skydome: {
     title: 'Sky Dome',
@@ -20,6 +20,11 @@ const DEMOS = {
     title: 'Celestial Nav',
     wasm: 'demos/celnav.wasm',
     help: 'Click any navigational star row for full SHA/GHA/LHA sight reduction, scroll the star table, or click the filter header.',
+  },
+  zodiac: {
+    title: 'Zodiac',
+    wasm: 'demos/zodiac.wasm',
+    help: 'z switches between the tropical and sidereal zodiacs; g swaps the wheel for a band; tab selects a body; arrow keys step days; or click.',
   },
 };
 

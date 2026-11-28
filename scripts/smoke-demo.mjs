@@ -216,6 +216,10 @@ await smokeDemo('tidechart', [
   { input: '\x1b[<0;86;3M\x1b[<0;86;3m', expect: 'datum=MSL' },
   { input: 'w', expect: 'window=72h' },
   { input: 'g', expect: 'view=cells' },
+  { input: 's', expect: 'Station search:' },
+  { input: '8764311', expect: 'Station search: 1 matches' },
+  { input: '\r', expect: 'station=8764311' },
+  { input: 'd', expect: 'datum=MSL' },
 ]);
 
 await smokeDemo('skydome', [
@@ -233,4 +237,15 @@ await smokeDemo('celnav', [
   { input: '\x1b[<0;10;1M\x1b[<0;10;1m', expect: 'CelNav [PAUSED]:' },
   { input: '\x1b[<0;10;14M\x1b[<0;10;14m', expect: 'filter=horizon' },
   { input: '\x1b[<0;10;15M\x1b[<0;10;15m', expect: 'sel=' },
+]);
+
+await smokeDemo('zodiac', [
+  // SGR left-click header pauses. The wheel is terminal rows 3-23, columns 1-47 (clicking it
+  // cycles the zodiac); the body table is to its right, with the Moon on row 5.
+  { input: '\x1b[<0;10;1M\x1b[<0;10;1m', expect: 'Zodiac [PAUSED]:' },
+  { input: '\x1b[<0;10;3M\x1b[<0;10;3m', expect: 'zodiac=sidereal-Lahiri' },
+  { input: 'z', expect: 'zodiac=tropical' },
+  { input: '\x1b[<0;60;5M\x1b[<0;60;5m', expect: 'sel=Moon' },
+  { input: 'g', expect: 'view=band' },
+  { input: 'a', expect: 'zodiac=sidereal-Fagan-Bradley' },
 ]);
