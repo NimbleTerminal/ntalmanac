@@ -37,3 +37,13 @@ are meters above MLLW; `time_zone=gmt`, so every `t` is UTC.
 
 - `hilo-9414290-2026-06.json`: https://api.tidesandcurrents.noaa.gov/api/prod/datagetter?station=9414290&datum=MLLW&time_zone=gmt&units=metric&format=json&application=ntalmanac&product=predictions&interval=hilo&begin_date=20260601&end_date=20260630
 - `hilo-8729840-2026-06.json`: https://api.tidesandcurrents.noaa.gov/api/prod/datagetter?station=8729840&datum=MLLW&time_zone=gmt&units=metric&format=json&application=ntalmanac&product=predictions&interval=hilo&begin_date=20260601&end_date=20260630
+
+# Honolulu and Eugene Island, June 2026
+
+NOAA CO-OPS Data API predictions retrieved 2026-11-28, preserved as served. Times are GMT. Honolulu, HI (1612340) uses meters above MLLW. Eugene Island, LA (8764311) has only MSL in the station pack and NOAA supplies its predictions directly in meters above MSL. Both are reference stations in NOAA’s [prediction station list](https://api.tidesandcurrents.noaa.gov/mdapi/prod/webapi/stations.json?type=tidepredictions).
+
+- [hilo-1612340-2026-06.json](https://api.tidesandcurrents.noaa.gov/api/prod/datagetter?station=1612340&datum=MLLW&time_zone=gmt&units=metric&format=json&application=ntalmanac&product=predictions&interval=hilo&begin_date=20260601&end_date=20260630)
+- [hilo-8764311-2026-06.json](https://api.tidesandcurrents.noaa.gov/api/prod/datagetter?station=8764311&datum=MSL&time_zone=gmt&units=metric&format=json&application=ntalmanac&product=predictions&interval=hilo&begin_date=20260601&end_date=20260630)
+- [6min-8764311-2026-06.json](https://api.tidesandcurrents.noaa.gov/api/prod/datagetter?station=8764311&datum=MSL&time_zone=gmt&units=metric&format=json&application=ntalmanac&product=predictions&interval=6&begin_date=20260601&end_date=20260630)
+
+Narragansett Pier (8454658) also has harmonic constants and only MSL in the pack. NOAA publishes subordinate predictions derived from Newport with high and low offsets. Those times and heights describe a different calculation. [NOAA prediction offsets](https://api.tidesandcurrents.noaa.gov/mdapi/prod/webapi/stations/8454658/tidepredoffsets.json)

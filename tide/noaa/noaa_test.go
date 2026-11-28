@@ -255,16 +255,12 @@ func loadNOAAHiLo(t *testing.T, name string) []noaaHiLo {
 	return out
 }
 
-// TestPackStationsMatchNOAA holds two more packed stations to the library's
-// targets against NOAA's own high and low waters for June 2026 (see
-// ../testdata/noaa/SOURCE.md): 9414290 San Francisco, CA, whose tide is mixed,
-// and 8729840 Pensacola, FL, whose tide is diurnal. Extremes must give as many
-// events as NOAA lists, each the same kind as NOAA's in turn and within 6
-// minutes and 0.03 m of it.
+// TestPackStationsMatchNOAA compares every published June high/low for these
+// reference stations, using MLLW except at MSL-only Eugene Island.
 func TestPackStationsMatchNOAA(t *testing.T) {
 	from := time.Date(2026, 6, 1, 0, 0, 0, 0, time.UTC)
 	to := from.AddDate(0, 1, 0)
-	for _, id := range []string{"9414290", "8729840"} {
+	for _, id := range []string{"9414290", "8729840", "1612340", "8764311"} {
 		t.Run(id, func(t *testing.T) {
 			name := "hilo-" + id + "-2026-06.json"
 			want := loadNOAAHiLo(t, name)
@@ -280,11 +276,25 @@ func TestPackStationsMatchNOAA(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			got, err := s.Extremes(from, to, tide.MLLW)
+			got, err := s.Extremes(from, to, s.DefaultDatum())
 			if err != nil {
 				t.Fatal(err)
 			}
 			label := id + " " + s.Name
+			// On June 12 the MSL curve at Eugene Island dips and rises by
+			// 0.17 mm. Both extremes round to the same millimeter in NOAA's
+			// six-minute series. NOAA omits this pair from its high/low list.
+			if id == "8764311" {
+				start := from.AddDate(0, 0, 11).Add(13*time.Hour + 55*time.Minute)
+				end := start.Add(45 * time.Minute)
+				i := sort.Search(len(got), func(i int) bool { return !got[i].Time.Before(start) })
+				j := sort.Search(len(got), func(i int) bool { return !got[i].Time.Before(end) })
+				if j-i != 2 || got[i].Kind != tide.Low || got[i+1].Kind != tide.High ||
+					math.Round(got[i].Height*1000) != 198 || math.Round(got[i+1].Height*1000) != 198 {
+					t.Fatalf("expected the submillimeter low/high pair, got %v", got[i:j])
+				}
+				got = append(got[:i], got[j:]...)
+			}
 			if len(got) != len(want) {
 				t.Errorf("%s: %d extremes, NOAA has %d", label, len(got), len(want))
 				n := min(len(got), len(want))
@@ -303,6 +313,9 @@ func TestPackStationsMatchNOAA(t *testing.T) {
 					t.Logf("%s: unmatched trailing event: NOAA %s %s", label, w.Kind, w.T.Format(time.RFC3339))
 				}
 				return
+			}
+			if id == "8764311" && (s.DefaultDatum() != tide.MSL || len(s.Datums) != 1) {
+				t.Fatal("expected Eugene Island to be MSL-only")
 			}
 			var maxDt time.Duration
 			var maxDh float64
@@ -537,5 +550,47 @@ func TestSourceRecord(t *testing.T) {
 	}
 	if got, want := sourceCount(t, md, "Packed"), Pack().Len(); got != want {
 		t.Errorf("SOURCE.md says %d packed, Pack().Len() = %d", got, want)
+	}
+}
+
+func TestEugeneIslandMSLHeights(t *testing.T) {
+	st, err := Station("8764311")
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile("../testdata/noaa/6min-8764311-2026-06.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var ref struct{ Predictions []struct{ T, V string } }
+	if err := json.Unmarshal(data, &ref); err != nil {
+		t.Fatal(err)
+	}
+	if len(ref.Predictions) != 30*240 {
+		t.Fatalf("June has %d six-minute predictions", len(ref.Predictions))
+	}
+	start := time.Date(2026, 6, 1, 0, 0, 0, 0, time.UTC)
+	var squares, peak float64
+	for i, row := range ref.Predictions {
+		at := start.Add(time.Duration(i) * 6 * time.Minute)
+		if row.T != at.Format("2006-01-02 15:04") {
+			t.Fatalf("row %d time %s, want %v", i, row.T, at)
+		}
+		want, err := strconv.ParseFloat(row.V, 64)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got, err := st.Height(at, tide.MSL)
+		if err != nil {
+			t.Fatal(err)
+		}
+		d := got - want
+		squares += d * d
+		peak = max(peak, math.Abs(d))
+	}
+	rms := math.Sqrt(squares / float64(len(ref.Predictions)))
+	t.Logf("Eugene Island MSL heights: RMS %.6f m, max %.6f m", rms, peak)
+	if rms > .03 || peak > .06 {
+		t.Error("six-minute height accuracy outside target")
 	}
 }
