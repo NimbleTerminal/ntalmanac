@@ -2,7 +2,7 @@
 
 ## Overview
 
-`ntalmanac` (`nimbleterminal.dev/ntalmanac`) is a pure-Go offline nautical and celestial almanac library: `tide` predicts tides from NOAA harmonic constituents, `tide/noaa` embeds as one binary pack the NOAA harmonic stations published with usable constants, a mean sea level reference and plausible datums (1,369 of the 1,374 listed on 2026-11-24; `tide/noaa/SOURCE.md` names the rest), `cmd/ntstations` rebuilds that pack from NOAA, and `astro` computes sun and moon positions, phases, and rise/set/twilight events. It is used by games and coastal/sky apps on the Nimble Terminal platform.
+`ntalmanac` (`nimbleterminal.dev/ntalmanac`) is a pure-Go offline nautical and celestial almanac library: `tide` predicts tides from NOAA harmonic constituents, `tide/noaa` embeds as one binary pack the NOAA harmonic stations published with usable constants, a mean sea level reference and plausible datums (1,369 of the 1,374 listed on 2026-11-24; `tide/noaa/SOURCE.md` names the rest), `cmd/ntstations` rebuilds that pack from NOAA, and `astro` computes sun, moon, planet and star positions, phases, rise/set/twilight events, equinoxes and solstices, moon phase and apsis instants, and zodiac signs (tropical, sidereal, and IAU constellation). It is used by games and coastal/sky apps on the Nimble Terminal platform.
 
 ## Core Constraints
 
@@ -16,8 +16,9 @@
 - **Station data**: package `tide` embeds none; only `tide/noaa` embeds the pack (`tide/noaa/stations.ntpack`, generated, with `SOURCE.md`). There is no `tide.Stamford`: Stamford is `noaa.Station("8469198")`, and its JSON is test data in `tide/testdata/stations/8469198`.
 - **Errors, not silent zeros**: an unknown or missing datum returns an error naming it and the available ones. The empty datum means MLLW and is an error at an MSL-only station (no published datums; only `MSL` at 0); use `DefaultDatum()`.
 - **Pinned data**: embedded or pinned NOAA and USNO/NASA data records its source URL and retrieval date (`SOURCE.md`). NOAA-served stations are allowed, including those outside US jurisdiction, with provenance recorded in `SOURCE.md`; other sources must be public domain.
+- **Zodiac**: signs are conventions, not measurements. State which scheme (tropical, sidereal with a named ayanamsa, or IAU constellation) and never give a sign an accuracy figure. Callers supply the VI/42 boundary table. Its provenance and distribution decision are recorded in `astro/constellations/SOURCE.md`.
 - **Accuracy targets**: tide high/low within ±6 min and ±3 cm of NOAA; 6-minute heights RMS ≤ 3 cm, max ≤ 6 cm; sun rise/set ±1 min; moon position ±0.5°. Never loosen a tolerance to make a test pass.
-- **Accuracy is tested at four stations**: Stamford CT, Anchorage AK, San Francisco CA and Pensacola FL, against NOAA predictions pinned in `tide/testdata/noaa`. Say which stations and months a figure covers; do not generalise from them.
+- **Accuracy is tested at six stations**: Stamford CT, Anchorage AK, San Francisco CA, Pensacola FL, Honolulu HI and Eugene Island LA, against NOAA predictions pinned in `tide/testdata/noaa`. Say which stations and months a figure covers; do not generalise from them.
 
 ## Verification
 

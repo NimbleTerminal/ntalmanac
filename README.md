@@ -9,7 +9,7 @@
     <a href="./CODE_OF_CONDUCT.md"><img src="https://img.shields.io/badge/Contributor%20Covenant-2.1-4baaaa.svg" alt="Code Of Conduct"></a>
 </p>
 
-Predict the tide at a NOAA station and see which celestial bodies are above the horizon at the same instant. `ntalmanac` includes the harmonic constants of 1,369 NOAA tide stations, positions for the Sun, Moon and five naked-eye planets, and 8,884 stars from NASA Goddard’s SKY2000 catalog. The library runs offline on native Go and WebAssembly using only the standard library.
+Predict the tide at a NOAA station and see which celestial bodies are above the horizon at the same instant. `ntalmanac` includes the harmonic constants of 1,369 NOAA tide stations, positions for the Sun, Moon and five naked-eye planets, equinoxes, moon phases and zodiac signs, and 8,884 stars from NASA Goddard’s SKY2000 catalog. The library runs offline on native Go and WebAssembly using only the standard library.
 
 [Try the browser demos](https://nimbleterminal.github.io/ntalmanac/) · [Example programs](./examples) · [Tide API](https://pkg.go.dev/nimbleterminal.dev/ntalmanac/tide) · [Astro API](https://pkg.go.dev/nimbleterminal.dev/ntalmanac/astro)
 
@@ -82,9 +82,10 @@ nearest: 8469198 Stamford Harbor (CT), 0.6 km
 | [`ntalmanac/tide/noaa`](./tide/noaa) | `Pack`, `Station`, `Nearest` | One embedded pack, 345,013 bytes, of 1,369 NOAA harmonic stations: look one up by id or by position. Importing it is what adds the data to a binary |
 | [`ntalmanac/astro`](./astro) | `Position`, `Phase`, `SunTimes`, `MoonTimes`, `Sun`, `Moon`, `MoonPhase`, `SunEvents`, `MoonEvents`, `SiderealTime`, `LocalSiderealTime` | Apparent topocentric Sun and Moon altitude/azimuth (with Sæmundsson refraction and lunar parallax), lunar illumination/phase, sidereal time (GHA of Aries), and rise/set/twilight events |
 | [`ntalmanac/astro`](./astro) *(planets & stars)* | `PlanetName`, `PlanetState`, `Planet`, `Planets`, `Star`, `StarFrame`, `Stars`, `NavigationalStars`, `StarByName`, `StarPosition`, `StarEquatorial`, `NewStarFrame`, `StarRGB` | Apparent positions and magnitudes of `Mercury`–`Saturn`, embedded 8,884-star `SKY2000` v5 catalog (`V <= 6.5`), 58 USNO navigational stars, zero-allocation sky projection (`ForEachCatalogStar`), and Planckian `B-V` linear sRGB colors |
+| [`ntalmanac/astro`](./astro) *(events & zodiac)* | `Seasons`, `MoonPhases`, `MoonApsides`, `MoonDistance`, `SunEcliptic`, `MoonEcliptic`, `PlanetEcliptic`, `Ecliptic`, `Sign`, `Ayanamsa`, `Constellation`, `ParseConstellationTable`, `ConstellationTable` | Equinoxes and solstices, the instants of the Moon's primary phases, perigees and apogees, and a body's sign in the tropical zodiac, a sidereal zodiac (Lahiri, Fagan-Bradley, Raman, Krishnamurti), or, with a caller-supplied table, the IAU constellation behind it |
 | [`ntalmanac/cmd/ntalmanac`](./cmd/ntalmanac) | `ntalmanac` CLI | Offline daily tide at any station in the pack, sunrise/sunset/twilight, Moon phase, and optional `-at HH:MM` celestial sight table |
 | [`ntalmanac/cmd/ntstations`](./cmd/ntstations) | `ntstations` | Rebuilds the pack from NOAA (`task stations:update`). The only code in the repository that uses the network |
-| [`ntalmanac/examples`](./examples) | `tidechart`, `skydome`, `celnav` | Separate Go module with interactive terminal + browser WebAssembly demos (`bubbletea/v2`, `ntpicture`, `booba`) |
+| [`ntalmanac/examples`](./examples) | `tidechart`, `skydome`, `celnav`, `zodiac` | Separate Go module with interactive terminal + browser WebAssembly demos (`bubbletea/v2`, `ntpicture`, `booba`) |
 
 ## Demos
 
@@ -92,9 +93,10 @@ Interactive terminal and WebAssembly demos live in [`examples/`](./examples) as 
 
 | Demo | Command | Highlights |
 | --- | --- | --- |
-| **[Tide Chart](./examples/tidechart)** | `task run-tidechart` | Stamford Harbor harmonic tide curve, civil/nautical/astronomical twilight bands, lunar phase icon, mouse/touch click-and-drag scrubbing, datum cycling (`MLLW`/`MSL`/`MHW`/`NAVD88`), Kitty/Sixel/cell fallback |
+| **[Tide Chart](./examples/tidechart)** | `task run-tidechart` | Harmonic tide curve for any packed station (press `s` to search, Stamford initially), civil/nautical/astronomical twilight bands, lunar phase icon, mouse/touch click-and-drag scrubbing, cycling through the selected station’s datums, Kitty/Sixel/cell fallback |
 | **[Sky Dome](./examples/skydome)** | `task run-skydome` | Stereographic overhead planisphere of all 8,884 `SKY2000` stars (`B-V` colors), Sun, Moon, `Mercury`–`Saturn`, click-to-inspect star/planet reticle, drag/scroll sky rotation, and 5 observatories |
 | **[Celestial Nav](./examples/celnav)** | `task run-celnav` | Coastal sextant workbench pairing harbor tide state with Aries GHA, navigational planets, all 58 USNO navigational stars, wheel scrolling, click-to-inspect `SHA`/`LHA` sight reductions, and 3-star fix triads |
+| **[Zodiac](./examples/zodiac)** | `task run-zodiac` | Chart wheel of the Sun, Moon and planets (`☉ ☽ ☿ ♀ ♂ ♃ ♄`) under the tropical zodiac, four sidereal conventions or (with a caller-supplied table) the IAU constellations; the aspects between them (`☌ ⚹ □ △ ☍`); equinoxes and solstices; the Moon's next phases, perigee and apogee; a day of almanac time per second |
 
 ```sh
 task web:serve   # compile WASM demos and serve the gallery at http://127.0.0.1:8018
@@ -184,6 +186,16 @@ frame.ForEachCatalogStar(5.5, func(s astro.Star, east, north, up float64) {
 })
 ```
 
+- **Events**: `Seasons(year)` returns the two equinoxes and two solstices (Meeus ch. 27, years 1000 to 3000). `MoonPhases(from, to)` returns the instants of new moon, first quarter, full moon and last quarter, and `MoonApsides(from, to)` the perigees and apogees with their distances; `MoonDistance(t)` is the distance at any instant.
+- **Zodiac**: `SunEcliptic`, `MoonEcliptic` and `PlanetEcliptic` give a body's apparent ecliptic longitude and latitude. That place has a `TropicalSign()` (twelve equal signs from the March equinox), a `SiderealSign(ayanamsa, t)` (twelve equal signs fixed against the stars, about 24° behind, under a named convention), and, given a caller-supplied VI/42 table, `table.Constellation(place, t)`: the one of the 88 IAU constellations actually behind it, of which the Sun crosses thirteen. The signs are conventions and have no accuracy to state.
+
+```go
+t := time.Date(2026, 6, 12, 19, 27, 0, 0, time.UTC)
+sun := astro.SunEcliptic(t)
+sid, _ := sun.SiderealSign(astro.Lahiri, t)
+fmt.Println(sun.TropicalSign().Name, sid.Name) // Gemini Taurus
+```
+
 ## CLI (`cmd/ntalmanac`)
 
 ```sh
@@ -225,7 +237,7 @@ Times, the day boundaries, `-date` and `-at` use the system time zone unless `-t
 
 ## Accuracy
 
-Tides are measured against NOAA CO-OPS predictions pinned in [`tide/testdata/noaa`](./tide/testdata/noaa), at four stations only: Stamford Harbor CT (`8469198`), Anchorage AK (`9455920`), San Francisco CA (`9414290`) and Pensacola FL (`8729840`). They span a semidiurnal, an extended-constituent, a mixed and a diurnal tide, and cover the months named below, not the other 1,365 stations or other years. The Sun, Moon and stars are measured against U.S. Naval Observatory reference tables for Stamford pinned in [`astro/testdata`](./astro/testdata). `go test -v ./...` prints these figures.
+Tides are measured against NOAA CO-OPS predictions pinned in [`tide/testdata/noaa`](./tide/testdata/noaa), at six stations: Stamford Harbor CT (`8469198`), Anchorage AK (`9455920`), San Francisco CA (`9414290`), Pensacola FL (`8729840`), Honolulu HI (`1612340`) and Eugene Island LA (`8764311`). These figures cover the periods and datums below. The Sun, Moon and stars are measured against U.S. Naval Observatory reference tables for Stamford pinned in [`astro/testdata`](./astro/testdata). `go test -v ./...` prints these figures.
 
 | What | Reference | Result |
 | --- | --- | --- |
@@ -235,6 +247,8 @@ Tides are measured against NOAA CO-OPS predictions pinned in [`tide/testdata/noa
 | Anchorage high/low events, Jun 2026, Dec 2026 and Mar 2031 (356) | NOAA CO-OPS hilo | time error max 42.0 s; height error max 11.8 mm |
 | San Francisco high/low events, Jun 2026 (116) | NOAA CO-OPS hilo | time error max 31.1 s; height error max 0.9 mm |
 | Pensacola high/low events, Jun 2026 (60) | NOAA CO-OPS hilo | time error max 58.4 s; height error max 0.7 mm |
+| Honolulu high/low events, Jun 2026 (116), MLLW | NOAA CO-OPS | max 39.9 s and 0.6 mm |
+| Eugene Island, Jun 2026, MSL only | NOAA CO-OPS | all 82 listed events within 34 s and 0.6 mm. Six-minute heights (7,200): RMS 0.30 mm, max 0.65 mm |
 | Sunrise, sunset, civil/nautical/astronomical twilight | USNO | max 32 s (USNO rounds to the minute) |
 | Moonrise and moonset | USNO | max 27 s |
 | Sun position (`2026-06-12 19:27 UTC`) | USNO celnav | 0.007° |
@@ -243,12 +257,18 @@ Tides are measured against NOAA CO-OPS predictions pinned in [`tide/testdata/noa
 | 28 navigational stars (GHA/Dec & refracted alt/az) | USNO celnav | equatorial max 0.89″ (0.00025°), altitude max 0.0010° |
 | Venus, Mars, Jupiter positions, the same instant | USNO celnav | equatorial max 0.009° (0.5′) |
 | Moon illumination, every day of 2026 | USNO | max 0.005 |
+| New, quarter and full moon instants, 2026 (50) | USNO | count and kind match; max 1 min 54 s (USNO rounds to the minute) |
+| All 27 lunar perigees and apogees of 2026 | JPL DE440s | maximum time error 8 min 23 s, maximum distance error 25.4 km |
+| Apogee of October 1988 | Meeus, example 50.a | 2 min 11 s, 12 km |
+| June solstice of 1962 | Meeus, example 27.a | the same Julian Ephemeris Day to five decimals |
 
-Anchorage, with a mean range of about 8 m and 120 constituents, has the largest height errors, about 1 cm. All four stations are well inside the targets (high/low within 6 min and 3 cm; 6-minute heights RMS 3 cm, max 6 cm).
+Anchorage, with a mean range of about 8 m and 120 constituents, has the largest height errors, about 1 cm. At Eugene Island the model also resolves a low/high pair on June 12 separated by 0.17 mm in height. NOAA’s high/low list omits that pair.
 
 NOAA's predictions run the lunar constituent `M1` about 20.3° ahead of Schureman's astronomical argument, half a year of the lunar perigee's motion. The library reproduces NOAA's convention deliberately, so that its predictions match NOAA's: its `M1` argument takes the perigee as it stood on January 1, where `V0` is evaluated. That convention was inferred from NOAA's predictions at the four stations, not from NOAA's code; the best-fit offset of the library's argument against NOAA is within 1.5° at all four (`tide/m1_test.go`).
 
 Limits: two tidal extremes less than about a minute apart (a sub-millimeter ripple on a stand) may be reported as one or missed. At 00:00 UTC on January 1 each year's constants make the height step by millimeters to a few centimeters, as NOAA's predictions do. A turning point there is reported once when the two years place it within ten minutes either side, and a high or low reported at the boundary itself takes the height of whichever year makes it the extreme. Where the step is comparable to the rise or fall between extremes, at a stand or a station with a weak tide, one high or low water can show as two or three events near the boundary, and a high and a low either side of it can be out of order in height.
+
+`Seasons` reproduces Meeus's method, whose stated error is under a minute for 1951 to 2050, but it has not been compared with USNO's published instants: the USNO service could not be reached when it was written. The sidereal zodiac offsets are each convention's defining value carried by IAU 1976 precession, and agree with the values usually quoted for 2000 to within two arcminutes; they are not checked against an ephemeris.
 
 ## Open Collaboration
 
@@ -275,6 +295,7 @@ Contributions and feedback are welcome. Please adhere to our [Code of Conduct](.
 
 - **Tide constituents, datums and prediction oracles**: NOAA CO-OPS (Center for Operational Oceanographic Products and Services), <https://tidesandcurrents.noaa.gov>. NOAA's data for US stations is a U.S. Government work (`17 U.S.C. § 105`, public domain). The pack also holds 23 stations that NOAA lists under a place other than a US state or territory (named by code or in words), such as Bermuda, Fiji and Mexico, or under no place, and for which NOAA does not state the status of the underlying observations. [`tide/noaa/SOURCE.md`](./tide/noaa/SOURCE.md) gives the retrieval URLs and date, the pack's SHA-256, a provenance and licence table that lists those stations, the stations without datums, and the stations skipped. The Stamford test data and the prediction oracles are described in [`tide/testdata/stations/8469198/SOURCE.md`](./tide/testdata/stations/8469198/SOURCE.md) and [`tide/testdata/noaa/SOURCE.md`](./tide/testdata/noaa/SOURCE.md).
 - **Star catalog**: Myers et al., *SKY2000 Master Catalog, Version 5* (NASA Goddard Space Flight Center; CDS/VizieR `V/145`), U.S. Federal Government work (`17 U.S.C. § 105`, public domain). Navigational star numbers follow *The Nautical Almanac* (USNO). See [`astro/stars/SOURCE.md`](./astro/stars/SOURCE.md).
+- **Constellation boundaries**: N. G. Roman, *Identification of a Constellation from a Position* (PASP 99, 695, 1987; CDS `VI/42`), which tabulates the IAU's 1928 boundaries. Callers supply their own table. See [`astro/constellations/SOURCE.md`](./astro/constellations/SOURCE.md).
 - **Planetary orbital elements**: E. M. Standish & J. G. Williams, NASA Jet Propulsion Laboratory (1800–2050 AD Keplerian elements, public domain).
 - **Astronomical reference values**: U.S. Naval Observatory Astronomical Applications Department, <https://aa.usno.navy.mil>, U.S. Government work. See [`astro/testdata/SOURCE.md`](./astro/testdata/SOURCE.md).
 - **Algorithms**: P. Schureman, *Manual of Harmonic Analysis and Prediction of Tides* (USC&GS Special Pub. 98); Jean Meeus, *Astronomical Algorithms* (2nd ed.); F. J. Ballesteros (2012) `B-V` effective temperature.
