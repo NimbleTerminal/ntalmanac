@@ -69,6 +69,9 @@ func skyBandColor(sunAlt float64) color.RGBA {
 // eventClock formats an event time as local HH:MM, rounded to the nearest minute as the ntalmanac
 // CLI and NOAA round theirs.
 func eventClock(t time.Time, loc *time.Location) string {
+	if t.IsZero() {
+		return "—"
+	}
 	return t.Round(time.Minute).In(loc).Format("15:04")
 }
 
@@ -111,10 +114,13 @@ func drawTideChart(st *tide.Station, loc *time.Location, at time.Time, datum str
 	}
 
 	// Include 0 (chosen datum) and MHW in vertical scale so reference lines stay visible.
-	mhwOff, _ := st.DatumOffset(datum)
-	mhwInDatum := (st.Datums[tide.MHW] - st.Datums[tide.MSL]) - mhwOff
+	mhw, hasMHW := st.Datums[tide.MHW]
+	mhwInDatum := mhw - st.Datums[datum]
 	minH = min(minH, 0) - 0.35
-	maxH = max(maxH, mhwInDatum) + 0.45
+	if hasMHW {
+		maxH = max(maxH, mhwInDatum)
+	}
+	maxH = max(maxH, 0) + 0.45
 	if maxH-minH < 1.0 {
 		maxH = minH + 1.0
 	}
@@ -149,7 +155,7 @@ func drawTideChart(st *tide.Station, loc *time.Location, at time.Time, datum str
 		}
 	}
 	yMHW := yOf(mhwInDatum)
-	if yMHW > float64(plotY0+8) && yMHW < float64(plotY1-8) {
+	if hasMHW && yMHW > float64(plotY0+8) && yMHW < float64(plotY1-8) {
 		c.Line(float64(plotX0), yMHW, float64(plotX1), yMHW, 1.2, colMHW)
 		c.Text(plotX1-4, int(yMHW)-14, 1, 1, fmt.Sprintf("MHW %+.2fm", mhwInDatum), colMHW)
 	}
@@ -210,8 +216,9 @@ func drawTideChart(st *tide.Station, loc *time.Location, at time.Time, datum str
 	}
 
 	// 6. Live cursor at `at`.
-	state, _ := st.State(at, datum)
-	cx, cy := xOf(at), yOf(state.Height)
+	state, stateErr := st.State(at, datum)
+	height, _ := st.Height(at, datum)
+	cx, cy := xOf(at), yOf(height)
 	c.Line(cx, float64(plotY0), cx, float64(plotY1), 1.6, colCursor)
 	c.Circle(cx, cy, 6.0, colCursor)
 	c.Circle(cx, cy, 2.8, colBg)
@@ -229,9 +236,13 @@ func drawTideChart(st *tide.Station, loc *time.Location, at time.Time, datum str
 	}
 	localAt := at.In(loc)
 	c.Text(plotX0, 12, 1, -1, fmt.Sprintf("%s (%s)  ·  %s", st.Name, st.ID, localAt.Format("Mon 2006-01-02 15:04 MST")), colText)
-	c.Text(plotX0, 30, 1, -1, fmt.Sprintf("Tide %+.2f m %s (%s %+.2f m/h)  ·  Next %s %s (%+.2f m)",
-		state.Height, datum, arrow, state.RateMPerHour,
-		state.Next.Kind, eventClock(state.Next.Time, loc), state.Next.Height), colCurve)
+	if stateErr == nil {
+		c.Text(plotX0, 30, 1, -1, fmt.Sprintf("Tide %+.2f m %s (%s %+.2f m/h)  ·  Next %s %s (%+.2f m)",
+			state.Height, datum, arrow, state.RateMPerHour,
+			state.Next.Kind, eventClock(state.Next.Time, loc), state.Next.Height), colCurve)
+	} else {
+		c.Text(plotX0, 30, 1, -1, fmt.Sprintf("Tide %+.2f m %s · Next extreme unavailable", height, datum), colCurve)
+	}
 
 	phase := astro.MoonPhase(at)
 	sunPos := astro.Sun(at, st.Lat, st.Lon)

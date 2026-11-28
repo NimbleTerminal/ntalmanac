@@ -28,8 +28,6 @@ const (
 	presentWait = time.Second
 )
 
-var datumCycle = []string{tide.MLLW, tide.MSL, tide.MHW, tide.NAVD88}
-
 type tickMsg time.Time
 
 type drawKey struct {
@@ -39,6 +37,8 @@ type drawKey struct {
 }
 
 type model struct {
+	datums      []string
+	picker      *stationPicker
 	station     *tide.Station
 	loc         *time.Location
 	at          time.Time
@@ -80,7 +80,7 @@ func newModel() (*model, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &model{
+	m := &model{
 		station:     st,
 		loc:         loc,
 		at:          time.Date(2026, 6, 12, 15, 27, 0, 0, loc),
@@ -97,14 +97,16 @@ func newModel() (*model, error) {
 				KittyMedium:     picture.KittyMediumSharedMemory,
 			},
 		}),
-	}, nil
+	}
+	m.useStation(st)
+	return m, nil
 }
 
 func tick() tea.Cmd {
 	return tea.Tick(tickEvery, func(t time.Time) tea.Msg { return tickMsg(t) })
 }
 
-func (m *model) datum() string { return datumCycle[m.datumIdx] }
+func (m *model) datum() string { return m.datums[m.datumIdx] }
 
 func (m *model) Init() tea.Cmd {
 	return tea.Batch(m.pic.Init(), tick())
@@ -188,7 +190,7 @@ func (m *model) handleMouse(msg tea.MouseMsg) {
 			}
 			// Top-right lunar/datum card cycles datum; bottom caption toggles 24h/72h window.
 			if imgX >= float64(chartW-236) && imgY <= 52 {
-				m.datumIdx = (m.datumIdx + 1) % len(datumCycle)
+				m.datumIdx = (m.datumIdx + 1) % len(m.datums)
 				return
 			}
 			if imgY >= float64(chartH-28) {
@@ -258,7 +260,7 @@ func (m *model) handleMouse(msg tea.MouseMsg) {
 }
 
 func (m *model) redraw(now time.Time) tea.Cmd {
-	if !m.graphic {
+	if !m.graphic || m.picker != nil {
 		return nil
 	}
 	key := drawKey{unix: m.at.Unix() / 60, datum: m.datum(), windowHours: m.windowHours}
@@ -276,6 +278,9 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	var cmds []tea.Cmd
 	switch v := msg.(type) {
 	case tea.KeyPressMsg:
+		if m.picker != nil && v.String() != "ctrl+c" {
+			return m, m.pickerKey(v)
+		}
 		if demohelp.Quit(v) {
 			return m, tea.Sequence(m.pic.Close(), tea.Quit)
 		}
@@ -283,16 +288,18 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		case " ", "space":
 			m.playing = !m.playing
 			m.lastTick = time.Time{}
-		case ".":
+		case ".", "right":
 			m.at = m.at.Add(30 * time.Minute)
-		case ",":
+		case ",", "left":
 			m.at = m.at.Add(-30 * time.Minute)
 		case "]":
 			m.at = m.at.Add(24 * time.Hour)
 		case "[":
 			m.at = m.at.Add(-24 * time.Hour)
 		case "d":
-			m.datumIdx = (m.datumIdx + 1) % len(datumCycle)
+			m.datumIdx = (m.datumIdx + 1) % len(m.datums)
+		case "s":
+			return m, m.openPicker()
 		case "w":
 			m.toggleWindow()
 		case "n":
@@ -306,6 +313,16 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		cmds = append(cmds, m.redraw(time.Now()))
 	case tea.MouseMsg:
+		if m.picker != nil {
+			if click, ok := v.(tea.MouseClickMsg); ok && click.Button == tea.MouseLeft {
+				first, end := m.pickerRows()
+				if row := click.Y - 2; row >= 0 && first+row < end {
+					m.picker.cursor = first + row
+					return m, m.closePicker(true)
+				}
+			}
+			return m, nil
+		}
 		m.handleMouse(v)
 		cmds = append(cmds, m.redraw(time.Now()))
 	case tea.WindowSizeMsg:
@@ -315,7 +332,7 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		cmds = append(cmds, m.redraw(time.Now()))
 	case tickMsg:
 		now := time.Time(v)
-		if m.playing {
+		if m.playing && m.picker == nil {
 			if !m.lastTick.IsZero() {
 				dt := min(now.Sub(m.lastTick), 250*time.Millisecond)
 				m.at = m.at.Add(time.Duration(dt.Seconds() * float64(simSpeed)))
@@ -342,16 +359,22 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 }
 
 func (m *model) Help() []key.Binding {
+	if m.picker != nil {
+		return []key.Binding{demohelp.Key("Previous", "up"), demohelp.Key("Next", "down"), demohelp.Key("Select", "enter"), demohelp.Key("Cancel", "esc")}
+	}
 	playLabel := "Pause"
 	if !m.playing {
 		playLabel = "Play"
 	}
 	return []key.Binding{
 		demohelp.Key(playLabel, "space"),
-		demohelp.Key("+30m", "."),
-		demohelp.Key("-30m", ","),
+		demohelp.Key("+30m", ".", "right"),
+		demohelp.Key("-30m", ",", "left"),
+		demohelp.Key("+1 day", "]"),
+		demohelp.Key("-1 day", "["),
 		demohelp.Key("Next tide", "n"),
 		demohelp.Key("Datum", "d"),
+		demohelp.Key("Station", "s"),
 		demohelp.Key("Window", "w"),
 		demohelp.Key("View", "g"),
 		demohelp.Key("Quit", "q", "ctrl+c"),
@@ -359,6 +382,9 @@ func (m *model) Help() []key.Binding {
 }
 
 func (m *model) Summary() string {
+	if m.picker != nil {
+		return fmt.Sprintf("Station search: %d matches", len(m.picker.matches))
+	}
 	mode := "PLAYING"
 	if !m.playing {
 		mode = "PAUSED"
@@ -368,20 +394,28 @@ func (m *model) Summary() string {
 		rend = "cells"
 	}
 	h, _ := m.station.Height(m.at, m.datum())
-	return fmt.Sprintf("TideChart [%s]: datum=%s window=%dh h=%+.2fm view=%s", mode, m.datum(), m.windowHours, h, rend)
+	return fmt.Sprintf("TideChart [%s]: datum=%s window=%dh h=%+.2fm view=%s station=%s", mode, m.datum(), m.windowHours, h, rend, m.station.ID)
 }
 
 func (m *model) View() tea.View {
-	ts, _ := m.station.State(m.at, m.datum())
+	if m.picker != nil {
+		return m.pickerView()
+	}
+	ts, stateErr := m.station.State(m.at, m.datum())
 	sunEv := astro.SunEvents(m.at, m.loc, m.station.Lat, m.station.Lon)
 	local := m.at.In(m.loc)
 
-	header := styleHead.Render("ntalmanac · Stamford Harbor Tide & Twilight") + "  " +
-		styleCyan.Render(fmt.Sprintf("%s  %+.2f m %s", local.Format("2006-01-02 15:04 MST"), ts.Height, m.datum()))
-	status := styleDim.Render(fmt.Sprintf("sunrise %s · sunset %s · civil %s–%s · next %s %s (%+.2f m)",
+	height, _ := m.station.Height(m.at, m.datum())
+	header := styleHead.Render("ntalmanac · "+m.station.Name+" Tide & Twilight") + "  " +
+		styleCyan.Render(fmt.Sprintf("%s  %+.2f m %s", local.Format("2006-01-02 15:04 MST"), height, m.datum()))
+	next := "unavailable"
+	if stateErr == nil {
+		next = fmt.Sprintf("%s %s (%+.2f m)", ts.Next.Kind, eventClock(ts.Next.Time, m.loc), ts.Next.Height)
+	}
+	status := styleDim.Render(fmt.Sprintf("sunrise %s · sunset %s · civil %s–%s · next %s",
 		eventClock(sunEv.Rise, m.loc), eventClock(sunEv.Set, m.loc),
 		eventClock(sunEv.CivilDawn, m.loc), eventClock(sunEv.CivilDusk, m.loc),
-		ts.Next.Kind, eventClock(ts.Next.Time, m.loc), ts.Next.Height))
+		next))
 
 	var body string
 	rend := "picture"
@@ -392,7 +426,7 @@ func (m *model) View() tea.View {
 		body = textTideChart(m.station, m.loc, m.at, m.datum(), m.windowHours, m.width, m.bodyRows())
 	}
 	body = lipgloss.Place(max(1, m.width), m.bodyRows(), lipgloss.Center, lipgloss.Center, body)
-	footer := styleDim.Render(fmt.Sprintf("click/drag/wheel: scrub · space: play · n: next tide · d: %s · w: %dh · g: %s · q: quit",
+	footer := styleDim.Render(fmt.Sprintf("s: station · space: play · n: next tide · d: %s · w: %dh · g: %s · q: quit",
 		m.datum(), m.windowHours, rend))
 
 	clip := lipgloss.NewStyle().MaxWidth(max(1, m.width))

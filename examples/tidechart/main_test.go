@@ -127,3 +127,54 @@ func TestMeterLabel(t *testing.T) {
 		}
 	}
 }
+
+func TestStationPicker(t *testing.T) {
+	m := mustNewModel(t)
+	m.Update(tea.WindowSizeMsg{Width: 100, Height: 30})
+	initial := m.at
+	typeText := func(text string) {
+		for _, r := range text {
+			m.Update(tea.KeyPressMsg{Code: r, Text: string(r)})
+		}
+	}
+	typeText("s")
+	typeText("qNoMatch")
+	m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
+	if m.picker == nil || !strings.Contains(m.View().Content, "No matching stations") {
+		t.Fatal("empty search dismissed picker")
+	}
+	m.Update(tea.KeyPressMsg{Code: tea.KeyEscape})
+	if m.station.ID != "8469198" || m.picker != nil {
+		t.Fatal("cancel changed station")
+	}
+	typeText("sEugene Island")
+	if len(m.picker.matches) == 0 || m.picker.matches[0].ID != "8764311" {
+		t.Fatal("station name search")
+	}
+	m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
+	if !m.at.Equal(initial) || m.station.ID != "8764311" || len(m.datums) != 1 || m.datum() != tide.MSL {
+		t.Fatalf("MSL-only selection: %s %v %s", m.station.ID, m.datums, m.at)
+	}
+	typeText("d")
+	if m.datum() != tide.MSL || !strings.Contains(m.View().Content, m.station.Name) {
+		t.Fatal("MSL-only chart")
+	}
+	typeText("s1612340")
+	m.Update(tea.MouseClickMsg{Y: 2, Button: tea.MouseLeft})
+	if m.station.ID != "1612340" || m.datum() != m.station.DefaultDatum() || len(m.datums) != len(m.station.Datums) {
+		t.Fatalf("Honolulu selection: %s %v", m.station.ID, m.datums)
+	}
+	seen := map[string]bool{}
+	for range m.datums {
+		name := m.datum()
+		if _, ok := m.station.Datums[name]; !ok || seen[name] {
+			t.Fatalf("unexpected datum %s", name)
+		}
+		seen[name] = true
+		typeText("d")
+	}
+	_, off := m.at.In(m.loc).Zone()
+	if off != -10*3600 {
+		t.Fatalf("Honolulu display offset %d", off)
+	}
+}
