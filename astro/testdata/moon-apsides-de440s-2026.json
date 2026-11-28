@@ -1,0 +1,137 @@
+[
+  {
+    "time": "2026-01-01T21:44:26Z",
+    "kind": "perigee",
+    "distance_km": 360347.825
+  },
+  {
+    "time": "2026-01-13T20:47:04Z",
+    "kind": "apogee",
+    "distance_km": 405438.159
+  },
+  {
+    "time": "2026-01-29T21:45:57Z",
+    "kind": "perigee",
+    "distance_km": 365870.608
+  },
+  {
+    "time": "2026-02-10T16:51:44Z",
+    "kind": "apogee",
+    "distance_km": 404576.428
+  },
+  {
+    "time": "2026-02-24T23:14:13Z",
+    "kind": "perigee",
+    "distance_km": 370135.04
+  },
+  {
+    "time": "2026-03-10T13:43:03Z",
+    "kind": "apogee",
+    "distance_km": 404384.454
+  },
+  {
+    "time": "2026-03-22T11:39:57Z",
+    "kind": "perigee",
+    "distance_km": 366857.178
+  },
+  {
+    "time": "2026-04-07T08:31:03Z",
+    "kind": "apogee",
+    "distance_km": 404970.059
+  },
+  {
+    "time": "2026-04-19T06:55:33Z",
+    "kind": "perigee",
+    "distance_km": 361630.095
+  },
+  {
+    "time": "2026-05-04T22:30:15Z",
+    "kind": "apogee",
+    "distance_km": 405839.001
+  },
+  {
+    "time": "2026-05-17T13:44:04Z",
+    "kind": "perigee",
+    "distance_km": 358075.096
+  },
+  {
+    "time": "2026-06-01T04:32:37Z",
+    "kind": "apogee",
+    "distance_km": 406366.014
+  },
+  {
+    "time": "2026-06-14T23:19:41Z",
+    "kind": "perigee",
+    "distance_km": 357196.513
+  },
+  {
+    "time": "2026-06-28T07:10:44Z",
+    "kind": "apogee",
+    "distance_km": 406265.164
+  },
+  {
+    "time": "2026-07-13T07:56:53Z",
+    "kind": "perigee",
+    "distance_km": 359112.203
+  },
+  {
+    "time": "2026-07-25T16:45:27Z",
+    "kind": "apogee",
+    "distance_km": 405547.912
+  },
+  {
+    "time": "2026-08-10T11:17:53Z",
+    "kind": "perigee",
+    "distance_km": 363283.907
+  },
+  {
+    "time": "2026-08-22T08:20:34Z",
+    "kind": "apogee",
+    "distance_km": 404641.751
+  },
+  {
+    "time": "2026-09-06T20:42:45Z",
+    "kind": "perigee",
+    "distance_km": 368258.769
+  },
+  {
+    "time": "2026-09-19T03:00:17Z",
+    "kind": "apogee",
+    "distance_km": 404220.799
+  },
+  {
+    "time": "2026-10-01T20:51:45Z",
+    "kind": "perigee",
+    "distance_km": 369334.377
+  },
+  {
+    "time": "2026-10-16T22:55:56Z",
+    "kind": "apogee",
+    "distance_km": 404642.697
+  },
+  {
+    "time": "2026-10-28T18:05:44Z",
+    "kind": "perigee",
+    "distance_km": 364406.89
+  },
+  {
+    "time": "2026-11-13T17:50:28Z",
+    "kind": "apogee",
+    "distance_km": 405619.116
+  },
+  {
+    "time": "2026-11-25T21:01:20Z",
+    "kind": "perigee",
+    "distance_km": 359346.653
+  },
+  {
+    "time": "2026-12-11T06:45:29Z",
+    "kind": "apogee",
+    "distance_km": 406419.383
+  },
+  {
+    "time": "2026-12-24T08:31:25Z",
+    "kind": "perigee",
+    "distance_km": 356650.199
+  }
+]

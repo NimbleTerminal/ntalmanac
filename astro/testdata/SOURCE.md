@@ -61,3 +61,15 @@ therefore `hc − refr − pa`:
 Cross-check (not pinned, 0.1° resolution): USNO "Altitude and Azimuth of the Sun or Moon During One Day"
 (`https://aa.usno.navy.mil/calculated/altaz?body=10&date=2026-06-12&intv_mag=1&lat=41.0534&lon=-73.5387&label=&tz=0&tz_sign=-1`),
 whose altitudes include refraction, lists the Sun at 19:27 UT at 53.4°, 252.7°.
+
+## Seasons and lunar events
+
+`Seasons` is checked against Meeus's worked example 27.a and against the library's own Sun, not
+against USNO: on 2026-11-25 `https://aa.usno.navy.mil/api/seasons?year=YEAR` reset every
+connection. Pin its responses here and compare when it can be reached. `MoonPhases` uses `moon-phases-2026.json` above.
+
+### Moon apsides, 2026
+
+`moon-apsides-de440s-2026.json` records all 27 extrema of the geometric distance between Earth's center (399) and the Moon's center (301) in calendar 2026 UTC. The source is NASA/JPL's numerical DE440s ephemeris, retrieved 2026-11-28, SHA-256 `c1c7feeab882263fc493a9d5a5b2ddd71b54826cdf65d8d17a76126b260a49f2`. [JPL DE440s kernel](https://ssd.jpl.nasa.gov/ftp/eph/planets/bsp/de440s.bsp)
+
+To reproduce, open the kernel with Skyfield 1.55, use its built-in timescale and form `moon = eph['moon'] - eph['earth']`. Run `skyfield.searchlib.find_minima` and `find_maxima` from `ts.utc(2026)` to `ts.utc(2027)` on `moon.at(t).distance().km` with a one-day search step. Merge the events in time order, format UTC with `utc_iso()` (nearest second), and round distances to 0.001 km. The Go tests use only the resulting fixture.
