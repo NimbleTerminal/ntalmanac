@@ -11,7 +11,7 @@
 
 Predict the tide at a NOAA station and see which celestial bodies are above the horizon at the same instant. `ntalmanac` includes the harmonic constants of 1,369 NOAA tide stations, positions for the Sun, Moon and five naked-eye planets, equinoxes, moon phases and zodiac signs, and 8,884 stars from NASA Goddard’s SKY2000 catalog. The library runs offline on native Go and WebAssembly using only the standard library.
 
-[Try the browser demos](https://nimbleterminal.github.io/ntalmanac/) · [Example programs](./examples) · [Tide API](https://pkg.go.dev/nimbleterminal.dev/ntalmanac/tide) · [Astro API](https://pkg.go.dev/nimbleterminal.dev/ntalmanac/astro)
+[Try the browser demos](https://nimbleterminal.github.io/ntalmanac/) · [Guide](https://nimbleterminal.github.io/ntalmanac/docs/) · [Example programs](./examples) · [Tide API](https://pkg.go.dev/nimbleterminal.dev/ntalmanac/tide) · [Astro API](https://pkg.go.dev/nimbleterminal.dev/ntalmanac/astro)
 
 <p>
     <a href="https://nimbleterminal.github.io/ntalmanac/?demo=tidechart"><img src="docs/images/tidechart.png" width="49%" alt="Stamford Harbor Tide & Twilight Chart Demo"></a>
@@ -73,6 +73,8 @@ func main() {
 nearest: 8469198 Stamford Harbor (CT), 0.6 km
 0.09 m above MLLW, next low at 2026-06-12T19:27:32Z, Sun altitude 53.5°
 ```
+
+The [**guide**](https://nimbleterminal.github.io/ntalmanac/docs/) covers finding a station, predicting, datums, time zones, the Sun, Moon, planets and stars, and building your own station pack. Its source is in [`docs/hugo`](./docs/hugo).
 
 ## Package Overview
 
@@ -282,9 +284,13 @@ task test-race                      # race detector test suite
 task fuzz-smoke                     # every fuzz target, 5s each (override with FUZZTIME=30s)
 task fuzz TARGET=FuzzParseNOAA      # fuzz a single target across all CPUs (default FUZZTIME=5m)
 task stations:update                # rebuild the NOAA pack from the network (about 45 minutes)
+task docs:hugo:serve                # serve the guide while editing it (needs hugo, extended)
+task web:site                       # the demo gallery with the guide at its /docs/, as Pages serves them
 ```
 
 `task stations:update` runs `cmd/ntstations`, which downloads NOAA's harmonic stations and rewrites `tide/noaa/stations.ntpack`, its generated `SOURCE.md` and the Stamford test data; pass it flags after `--`. It sends one request per second (`-interval`) because NOAA answers a faster client with HTTP 403, and stops on a 403 without retrying. A full run is about 2,750 requests, so `-cache DIR` keeps each response and lets an interrupted run resume, and `-offline` with `-cache DIR` rebuilds from those responses without making any request. The retrieval date it records is `-retrieved YYYY-MM-DD`, or today when it fetched anything; a run entirely from the cache needs `-retrieved`, as in `task stations:update -- -offline -retrieved 2026-11-24 -cache DIR`. It checks each station for plausibility and lists any it skips, with the reason, in `SOURCE.md`, and writes nothing unless the pack it encoded reads back whole. It is the only code in the repository that uses the network, and `task ci` never runs it.
+
+The guide is a Hugo site in [`docs/hugo`](./docs/hugo); its theme is a git submodule, so run `git submodule update --init` once. `guide_test.go` runs the guide's examples and fails when a page's printed output no longer matches the library, so change an example in both places.
 
 Contributions and feedback are welcome. Please adhere to our [Code of Conduct](./CODE_OF_CONDUCT.md).
 

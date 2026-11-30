@@ -45,6 +45,16 @@ for (const match of html.matchAll(hrefRe)) {
   if (ref.startsWith('http://') || ref.startsWith('https://') || ref.startsWith('?') || ref.startsWith('#')) {
     continue;
   }
+  if (ref.endsWith('/')) {
+    // A directory link (the guide at docs/, which only `task web:site` builds): when the directory
+    // is there it must have an index page.
+    const dir = await fs.stat(path.join(root, ref)).catch(() => null);
+    if (dir) {
+      const index = await fs.stat(path.join(root, ref, 'index.html'));
+      assert.ok(index.isFile() && index.size > 0, `directory link in index.html has no index page: ${ref}`);
+    }
+    continue;
+  }
   const st = await fs.stat(path.join(root, ref));
   assert.ok(st.isFile(), `broken relative reference in index.html: ${ref}`);
 }
