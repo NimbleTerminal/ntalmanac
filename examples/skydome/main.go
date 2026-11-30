@@ -221,6 +221,32 @@ func (m *model) redraw(now time.Time) tea.Cmd {
 	return m.pic.SetImageImmutable(drawSkyDome(m.site(), m.at, m.limitMag(), m.labelMode, m.sel))
 }
 
+// stepSelection moves the selection by d through the objects that are up: the Sun, the Moon, the
+// planets, then the named navigational stars from the brightest. It starts from the first (or
+// last) when nothing is selected, or when the selected object has set, and wraps.
+func (m *model) stepSelection(d int) {
+	targets := selectableTargets(m.site(), m.at, m.limitMag())
+	if len(targets) == 0 {
+		m.sel = skySelection{}
+		return
+	}
+	at := -1
+	for i, t := range targets {
+		if m.sel.active() && t.key() == m.sel.key() {
+			at = i
+		}
+	}
+	switch {
+	case at < 0 && d > 0:
+		at = 0
+	case at < 0:
+		at = len(targets) - 1
+	default:
+		at = (at + d + len(targets)) % len(targets)
+	}
+	m.sel = targets[at]
+}
+
 func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	var cmds []tea.Cmd
 	switch v := msg.(type) {
@@ -234,9 +260,13 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.lastTick = time.Time{}
 		case "esc", "escape":
 			m.sel = skySelection{}
-		case ".":
+		case "tab":
+			m.stepSelection(1)
+		case "shift+tab":
+			m.stepSelection(-1)
+		case ".", "right":
 			m.at = m.at.Add(15 * time.Minute)
-		case ",":
+		case ",", "left":
 			m.at = m.at.Add(-15 * time.Minute)
 		case "]":
 			m.at = m.at.Add(time.Hour)
@@ -297,8 +327,12 @@ func (m *model) Help() []key.Binding {
 	}
 	return []key.Binding{
 		demohelp.Key(playLabel, "space"),
-		demohelp.Key("+15m", "."),
+		demohelp.Key("+15m", ".", "right"),
+		demohelp.Key("-15m", ",", "left"),
 		demohelp.Key("+1h", "]"),
+		demohelp.Key("-1h", "["),
+		demohelp.Key("Select object", "tab"),
+		demohelp.Key("Clear", "esc"),
 		demohelp.Key("Place", "p"),
 		demohelp.Key("Labels", "l"),
 		demohelp.Key("Mag limit", "m"),

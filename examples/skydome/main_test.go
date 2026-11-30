@@ -90,3 +90,44 @@ func TestSkyDomeNorthAndSouthHemispheres(t *testing.T) {
 		t.Fatalf("cells planisphere missing compass or summary:\n%s", plain)
 	}
 }
+
+// An object can be selected from the keyboard: tab walks the Sun, Moon, planets and named
+// navigational stars that are up, shift+tab walks back, and esc clears.
+func TestSkyDomeKeyboardSelection(t *testing.T) {
+	m := newModel()
+	targets := selectableTargets(m.site(), m.at, m.limitMag())
+	if len(targets) < 5 {
+		t.Fatalf("only %d selectable objects are up", len(targets))
+	}
+	for _, s := range targets {
+		if !s.active() {
+			t.Fatalf("an inactive target in %v", targets)
+		}
+	}
+	tab := func(mod tea.KeyMod) { m.Update(tea.KeyPressMsg{Code: tea.KeyTab, Mod: mod}) }
+	tab(0)
+	if m.sel.key() != targets[0].key() {
+		t.Fatalf("tab selected %q, want %q", m.sel.key(), targets[0].key())
+	}
+	tab(0)
+	if m.sel.key() != targets[1].key() {
+		t.Fatalf("second tab selected %q, want %q", m.sel.key(), targets[1].key())
+	}
+	tab(tea.ModShift)
+	tab(tea.ModShift)
+	if last := targets[len(targets)-1]; m.sel.key() != last.key() {
+		t.Fatalf("shift+tab from the first selected %q, want the last, %q", m.sel.key(), last.key())
+	}
+	if !strings.Contains(m.Summary(), "sel=") {
+		t.Errorf("summary %q lacks the selection", m.Summary())
+	}
+	m.Update(tea.KeyPressMsg{Code: tea.KeyEscape})
+	if m.sel.active() {
+		t.Errorf("esc left %q selected", m.sel.key())
+	}
+	before := m.at
+	m.Update(tea.KeyPressMsg{Code: tea.KeyLeft})
+	if got := before.Sub(m.at); got != 15*time.Minute {
+		t.Errorf("left moved back %s, want 15m", got)
+	}
+}

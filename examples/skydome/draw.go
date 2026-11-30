@@ -184,6 +184,36 @@ func hitTestDome(site sitePreset, at time.Time, limitMag, imgX, imgY float64) sk
 
 // cardRowTarget maps a click on the right-hand almanac card at (imgX, imgY) to an
 // action ("site", "mag", "select", or "").
+// selectableTargets lists what the keyboard can select, in order: the Sun and Moon if they are
+// up, the planets that are up, then the named navigational stars above the horizon and within
+// limitMag, brightest first (the stars the card lists).
+func selectableTargets(site sitePreset, at time.Time, limitMag float64) []skySelection {
+	var out []skySelection
+	if astro.Sun(at, site.Lat, site.Lon).Altitude > 0 {
+		out = append(out, skySelection{kind: "sun"})
+	}
+	if astro.Moon(at, site.Lat, site.Lon).Altitude > 0 {
+		out = append(out, skySelection{kind: "moon"})
+	}
+	for _, p := range astro.Planets(at, site.Lat, site.Lon) {
+		if p.Altitude > 0 {
+			out = append(out, skySelection{kind: "planet", planet: p.Name})
+		}
+	}
+	frame := astro.NewStarFrame(at, site.Lat, site.Lon)
+	var stars []astro.Star
+	frame.ForEachCatalogStar(limitMag, func(s astro.Star, _, _, up float64) {
+		if up > 0 && s.Name != "" && (s.NavNumber > 0 || s.Name == "Polaris") {
+			stars = append(stars, s)
+		}
+	})
+	sort.Slice(stars, func(i, j int) bool { return stars[i].Vmag < stars[j].Vmag })
+	for _, s := range stars {
+		out = append(out, skySelection{kind: "star", star: s})
+	}
+	return out
+}
+
 func cardRowTarget(site sitePreset, at time.Time, limitMag float64, hasSel bool, imgX, imgY float64) (action string, sel skySelection) {
 	if imgX < domeCardX || imgX > domeW-16 || imgY < 16 || imgY > domeH-16 {
 		return "", skySelection{}

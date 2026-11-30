@@ -14,7 +14,7 @@ const DEMOS = {
   skydome: {
     title: 'Sky Dome',
     wasm: 'demos/skydome.wasm',
-    help: 'Click any SKY2000 star, planet, Sun, or Moon to inspect it, drag or scroll to rotate the sky in time, or click the observatory card.',
+    help: 'Tab selects the Sun, Moon, planets and navigational stars in turn, arrow keys turn the sky in time, p changes the observatory; or click and drag.',
   },
   celnav: {
     title: 'Celestial Nav',
