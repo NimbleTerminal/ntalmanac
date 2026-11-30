@@ -19,7 +19,7 @@ const DEMOS = {
   celnav: {
     title: 'Celestial Nav',
     wasm: 'demos/celnav.wasm',
-    help: 'Click any navigational star row for full SHA/GHA/LHA sight reduction, scroll the star table, or click the filter header.',
+    help: 'The fix in 3D beside the tables: v switches between circles of equal altitude on a globe and the sky sphere; arrows or drag orbit, + and - zoom. Tab selects a star; n jumps to now; , and . step time.',
   },
   zodiac: {
     title: 'Zodiac',

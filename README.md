@@ -17,6 +17,10 @@ Predict the tide at a NOAA station and see which celestial bodies are above the 
     <a href="https://nimbleterminal.github.io/ntalmanac/?demo=tidechart"><img src="docs/images/tidechart.png" width="49%" alt="Stamford Harbor Tide & Twilight Chart Demo"></a>
     <a href="https://nimbleterminal.github.io/ntalmanac/?demo=skydome"><img src="docs/images/skydome.png" width="49%" alt="SKY2000 Planisphere Demo"></a>
 </p>
+<p>
+    <a href="https://nimbleterminal.github.io/ntalmanac/?demo=celnav"><img src="docs/images/celnav-globe.png" width="49%" alt="Circles of equal altitude for a three-star fix, crossing at the observer"></a>
+    <a href="https://nimbleterminal.github.io/ntalmanac/?demo=celnav"><img src="docs/images/celnav-sphere.png" width="49%" alt="The sky sphere around the observer with sight lines to three stars"></a>
+</p>
 
 > **Not for navigation.** These are predictions from published harmonic and low-precision astronomical models. They ignore weather, storm surge, river flow, and local datum changes, and they carry no guarantee. Use official NOAA tide tables, charts, and USNO almanacs for any decision that matters.
 
@@ -87,7 +91,7 @@ The [**guide**](https://nimbleterminal.github.io/ntalmanac/docs/) covers finding
 | [`ntalmanac/astro`](./astro) *(events & zodiac)* | `Seasons`, `MoonPhases`, `MoonApsides`, `MoonDistance`, `SunEcliptic`, `MoonEcliptic`, `PlanetEcliptic`, `Ecliptic`, `Sign`, `Ayanamsa`, `Constellation`, `ParseConstellationTable`, `ConstellationTable` | Equinoxes and solstices, the instants of the Moon's primary phases, perigees and apogees, and a body's sign in the tropical zodiac, a sidereal zodiac (Lahiri, Fagan-Bradley, Raman, Krishnamurti), or, with a caller-supplied table, the IAU constellation behind it |
 | [`ntalmanac/cmd/ntalmanac`](./cmd/ntalmanac) | `ntalmanac` CLI | Offline daily tide at any station in the pack, sunrise/sunset/twilight, Moon phase, and optional `-at HH:MM` celestial sight table |
 | [`ntalmanac/cmd/ntstations`](./cmd/ntstations) | `ntstations` | Rebuilds the pack from NOAA (`task stations:update`). The only code in the repository that uses the network |
-| [`ntalmanac/examples`](./examples) | `tidechart`, `skydome`, `celnav`, `zodiac` | Separate Go module with interactive terminal + browser WebAssembly demos (`bubbletea/v2`, `ntpicture`, `booba`) |
+| [`ntalmanac/examples`](./examples) | `tidechart`, `skydome`, `celnav`, `zodiac` | Separate Go module with interactive terminal + browser WebAssembly demos (`bubbletea/v2`, `ntpicture`, `ntcharts3d`, `booba`) |
 
 ## Demos
 
@@ -97,8 +101,10 @@ Interactive terminal and WebAssembly demos live in [`examples/`](./examples) as 
 | --- | --- | --- |
 | **[Tide Chart](./examples/tidechart)** | `task run-tidechart` | Harmonic tide curve for any packed station (press `s` to search, Stamford initially), civil/nautical/astronomical twilight bands, lunar phase icon, mouse/touch click-and-drag scrubbing, cycling through the selected station’s datums, Kitty/Sixel/cell fallback |
 | **[Sky Dome](./examples/skydome)** | `task run-skydome` | Stereographic overhead planisphere of all 8,884 `SKY2000` stars (`B-V` colors), Sun, Moon, `Mercury`–`Saturn`, click-to-inspect star/planet reticle, drag/scroll sky rotation, and 5 observatories |
-| **[Celestial Nav](./examples/celnav)** | `task run-celnav` | Coastal sextant workbench pairing harbor tide state with Aries GHA, navigational planets, all 58 USNO navigational stars, wheel scrolling, click-to-inspect `SHA`/`LHA` sight reductions, and 3-star fix triads |
+| **[Celestial Nav](./examples/celnav)** | `task run-celnav` | Coastal sextant workbench pairing harbor tide state with Aries GHA, navigational planets, all 58 USNO navigational stars, wheel scrolling, click-to-inspect `SHA`/`LHA` sight reductions, and 3-star fix triads; beside them the fix in 3D with `ntcharts3d` (`v` switches): circles of equal altitude on a globe, or the sky sphere around the observer; the Moon's distance and apparent size, with supermoons flagged; `n` jumps to now |
 | **[Zodiac](./examples/zodiac)** | `task run-zodiac` | Chart wheel of the Sun, Moon and planets (`☉ ☽ ☿ ♀ ♂ ♃ ♄`) under the tropical zodiac, four sidereal conventions or (with a caller-supplied table) the IAU constellations; the aspects between them (`☌ ⚹ □ △ ☍`); equinoxes and solstices; the Moon's next phases, perigee and apogee; a day of almanac time per second |
+
+Every demo can be driven from the keyboard alone: `space` plays or pauses, `,` `.` and `[` `]` step time, and `tab` selects where there is something to select. The mouse does the same things. The [guide's Demos page](https://nimbleterminal.github.io/ntalmanac/docs/guide/demos/) lists every key.
 
 ```sh
 task web:serve   # compile WASM demos and serve the gallery at http://127.0.0.1:8018
