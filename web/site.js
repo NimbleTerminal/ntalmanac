@@ -19,7 +19,7 @@ const DEMOS = {
   celnav: {
     title: 'Celestial Nav',
     wasm: 'demos/celnav.wasm',
-    help: 'The fix in 3D beside the tables: v switches between circles of equal altitude on a globe and the sky sphere; arrows or drag orbit, + and - zoom. Tab selects a star; n jumps to now; , and . step time.',
+    help: 'The fix in 3D beside the tables: v switches between circles of equal altitude on a globe and the sky sphere; e changes the globe between a photograph, a toon Earth in day and night, and plain; arrows or drag orbit, + and - zoom. Tab selects a star; n jumps to now; , and . step time.',
   },
   zodiac: {
     title: 'Zodiac',

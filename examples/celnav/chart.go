@@ -107,7 +107,7 @@ func smallCircle(center [3]float64, radiusDeg, r float64, n int) []nt3dmath.Vec3
 	return pts
 }
 
-// mesh is a custom ntcharts3d series: lit triangles of one color.
+// mesh is a custom ntcharts3d series: lit triangles of one color, or of a picture.
 type mesh struct {
 	name string
 	geom ntcharts3d.Geometry
@@ -116,15 +116,21 @@ type mesh struct {
 func (m mesh) Name() string                                             { return m.name }
 func (m mesh) Geometry(ntcharts3d.Palette) (ntcharts3d.Geometry, error) { return m.geom, nil }
 
-// sphereMesh returns a sphere of radius r about the origin.
-func sphereMesh(name string, r float64, col color.RGBA) mesh {
-	const stacks, slices = 24, 48
+// sphereMesh returns a sphere of radius r about the origin. With a texture it shows that picture
+// and not col: a world image with longitude across, 180° W at the left, and latitude down from
+// 90° N at the top.
+func sphereMesh(name string, r float64, col color.RGBA, texture *ntcharts3d.Texture, unlit bool) mesh {
+	const stacks, slices = 36, 72
 	var g ntcharts3d.Geometry
 	for i := 0; i <= stacks; i++ {
 		lat := -90 + 180*float64(i)/stacks
 		for j := 0; j <= slices; j++ {
-			p := onSphere(lat, 360*float64(j)/slices)
+			// From 180° W round to 180° E, so the picture's two edges meet at the date line.
+			p := onSphere(lat, -180+360*float64(j)/slices)
 			g.Vertices = append(g.Vertices, ntcharts3d.Vertex{Position: vec(p, r), Normal: vec(p, 1), Color: col})
+			if texture != nil {
+				g.UV = append(g.UV, ntcharts3d.UV{U: float32(j) / slices, V: 1 - float32(i)/stacks})
+			}
 		}
 	}
 	for i := range stacks {
@@ -133,6 +139,9 @@ func sphereMesh(name string, r float64, col color.RGBA) mesh {
 			b := a + slices + 1
 			g.Indices = append(g.Indices, a, a+1, b, a+1, b+1, b)
 		}
+	}
+	if texture != nil {
+		g.Material = &ntcharts3d.Material{Texture: texture, Unlit: unlit}
 	}
 	g.Bounds = nt3dmath.AABB{Min: nt3dmath.Vec3{X: -1, Y: -1, Z: -1}, Max: nt3dmath.Vec3{X: 1, Y: 1, Z: 1}}
 	return mesh{name, g}
@@ -226,13 +235,18 @@ func moonLabel(t time.Time) string {
 	return fmt.Sprintf("%s, %.0f%% lit, %s km", p.Name, p.Illumination*100, thousands(astro.MoonDistance(t)))
 }
 
-// buildGlobe fills chart with the Earth and the circles of equal altitude of a fix. Each star
+// buildGlobe fills chart with the Earth, shown as earth says, and the circles of equal altitude
+// of a fix. Each star
 // is directly above one point of the Earth, its geographic position; an observer who measures
 // the star's altitude is somewhere on the circle around that point whose radius is 90° less the
 // altitude. Three stars give three circles through the observer.
-func buildGlobe(chart *ntcharts3d.Model, lat, lon float64, at time.Time, triad [3]navSight, all []navSight, selected string) []tea.Cmd {
+func buildGlobe(chart *ntcharts3d.Model, earth earthStyle, lat, lon float64, at time.Time, triad [3]navSight, all []navSight, selected string) []tea.Cmd {
 	observer := onSphere(lat, lon)
-	cmds := []tea.Cmd{chart.SetSeries(sphereMesh("earth", 0.985, earthColor))}
+	sun := sunGeo(at)
+	// A picture that cannot be read leaves the plain globe. The toon picture has its day and
+	// night drawn into it, so the chart's light is kept off it.
+	texture, _ := earthTexture(earth, sun)
+	cmds := []tea.Cmd{chart.SetSeries(sphereMesh("earth", 0.985, earthColor, texture, earth == earthToon))}
 
 	var grid polyline
 	for g := -180; g < 180; g += 30 {
@@ -260,7 +274,6 @@ func buildGlobe(chart *ntcharts3d.Model, lat, lon float64, at time.Time, triad [
 	cmds = append(cmds, chart.SetLines("graticule", grid.lines(1)))
 
 	// Day and night: the circle on which the Sun is on the horizon.
-	sun := sunGeo(at)
 	var term polyline
 	term.add(smallCircle(sun, 90, 1.001, 180), colTerminus, "sunrise and sunset line")
 	cmds = append(cmds, chart.SetLines("terminator", term.lines(1)))

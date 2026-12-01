@@ -234,10 +234,12 @@ await smokeDemo('skydome', [
 await smokeDemo('celnav', [
   // SGR left-click header pauses. The 3D chart fills the left of the screen and the tables the
   // right, from column 61: the stars header is terminal row 14 (cycles the filter) and the first
-  // star is row 15 (selects its sight reduction). v switches the chart from the globe to the sky.
+  // star is row 15 (selects its sight reduction). e changes the globe from the photograph to the
+  // map, and v switches the chart from the globe to the sky.
   { input: '\x1b[<0;10;1M\x1b[<0;10;1m', expect: 'CelNav [PAUSED]:' },
   { input: '\x1b[<0;70;14M\x1b[<0;70;14m', expect: 'filter=horizon' },
   { input: '\x1b[<0;70;15M\x1b[<0;70;15m', expect: 'sel=' },
+  { input: 'e', expect: 'earth=toon' },
   { input: 'v', expect: 'view=sphere' },
   { input: 'v', expect: 'view=globe' },
 ]);

@@ -109,7 +109,7 @@ tasks:
   screenshots:
     desc: 'Regenerate docs/images/*.png screenshots from example render tests'
     cmds:
-      - ALMANAC_WRITE_PNG={{.ROOT_DIR}}/docs/images go -C examples test -count=1 -run 'TestDraw|TestSkyDome|TestCelNavCharts' ./tidechart ./skydome ./celnav
+      - ALMANAC_WRITE_PNG={{.ROOT_DIR}}/docs/images go -C examples test -count=1 -run 'TestDraw|TestSkyDome|TestCelNavCharts|TestCelNavEarthStyles' ./tidechart ./skydome ./celnav
 
   web:build:
     desc: 'Compile WASM demos and assemble the static browser gallery in web/'

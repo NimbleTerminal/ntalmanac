@@ -38,6 +38,7 @@ Every demo can be driven from the keyboard alone; the mouse is a second way to d
 | `f` | | | cycle the star filter | |
 | `j` `k` | | | scroll the star table | select the next or previous body |
 | `v` | | | globe or sky sphere | |
+| `e` | | | cycle the globe's surface: photograph, toon, plain | |
 | arrows, `+` `-`, `o` | | | turn, zoom, switch the chart's projection | |
 | `z` | | | | cycle the zodiac |
 | `a` | | | | cycle the sidereal convention |
@@ -59,11 +60,15 @@ One `astro.StarFrame` per frame projects the whole catalog with `ForEachCatalogS
 
 ## Celestial Nav
 
-The sextant workbench pairs `Station.State` with `astro.SiderealTime`, `astro.Planets` and the navigational stars, picks three stars well spaced in azimuth for a fix, and shows the sight reduction for any star you select. The left half of the screen draws that fix in 3D with [ntcharts3d](https://github.com/NimbleMarkets/ntcharts3d), beside the tables of the Moon, planets and stars; `v` switches the graphic between a globe and the sky.
+The sextant workbench pairs `Station.State` with `astro.SiderealTime`, `astro.Planets` and the navigational stars, picks three stars well spaced in azimuth for a fix, and shows the sight reduction for any star you select. The left half of the screen draws that fix in 3D with [ntcharts3d](https://github.com/NimbleMarkets/ntcharts3d), beside the tables of the Moon, planets and stars; `v` switches the graphic between a globe and the sky, and `e` changes what the globe's surface shows.
 
-<img class="poster" src="../../images/celnav-globe.png" alt="A globe with three colored circles crossing at one white point">
+<img class="poster" src="../../images/celnav-globe.png" alt="A photograph of the Earth as a globe, with three colored circles crossing at one white point on the east coast of North America">
 
 **Circles of equal altitude.** This is how a sextant fix works. Each star is directly overhead at one point on the Earth, the colored dot. Measure the star's altitude and you are somewhere on the circle around that dot where it stands that high. Three stars give three circles, and they cross where you are: the white point, Stamford. The dot is at latitude equal to the star's declination and longitude equal to its Greenwich hour angle westward, both of which `astro.StarEquatorial` returns. The faint dots are where the other navigational stars above the horizon are overhead, the larger pale one is where the Sun is, and the thin line is the edge of daylight.
+
+<img class="poster" src="../../images/celnav-globe-toon.png" alt="The same globe as a flat-colored drawing: bright sea and land where it is day, dark with dots of city light where it is night">
+
+**The Earth under the circles.** The globe starts as NASA's Blue Marble photograph. Press `e` for a toon Earth drawn from Natural Earth: flat colors in daylight where the Sun is up at the moment shown, dark with city lights where it is down, so the edge of night moves as you step time. Press it again for a plain globe with the grid alone. The pictures are public domain and are embedded in the demo, so it still needs no network; [`examples/celnav/earth/SOURCE.md`](https://github.com/NimbleTerminal/ntalmanac/blob/main/examples/celnav/earth/SOURCE.md) records where they came from. The photograph is a December composite, so the north is under snow whatever date the demo shows.
 
 <img class="poster" src="../../images/celnav-sphere.png" alt="A dome of stars over a horizon disc, with three colored lines from the center">
 

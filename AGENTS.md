@@ -24,7 +24,7 @@
 
 Run `task ci` before finishing changes: formatting, module tidiness, cross-platform `go vet`, tests (including fuzz seed corpora), the `js/wasm` build, and the normal build. Run `task test-race` for race-detector checks and `task fuzz-smoke` (`FUZZTIME=5s`) to exercise every `FuzzXxx` target in `fuzz_test.go` the way `ntfuzz` runs them in the fleet.
 
-The demos in `examples/` are a separate Go module so the root module stays dependency-free; they use Bubble Tea, `ntpicture`, `booba` and, for Celestial Nav's 3D views, `ntcharts3d`. Every mouse action in a demo has a key, and a demo's help bar lists at most twelve keys (the browser action bar's message is capped at 2,048 bytes). `task screenshots` redraws `docs/images` from the demos' render tests.
+The demos in `examples/` are a separate Go module so the root module stays dependency-free; they use Bubble Tea, `ntpicture`, `booba` and, for Celestial Nav's 3D views, `ntcharts3d`. Celestial Nav embeds public-domain world images for its globe (`examples/celnav/earth`, with `SOURCE.md`); the library embeds none. Every mouse action in a demo has a key, and a demo's help bar lists at most twelve keys (the browser action bar's message is capped at 2,048 bytes). `task screenshots` redraws `docs/images` from the demos' render tests.
 
 The guide is a Hugo site in `docs/hugo` (theme `hugo-book`, a git submodule), published by the Pages workflow at `/docs/` beside the demo gallery (`task web:site`; `task docs:hugo:serve` while editing). `guide_test.go` runs the guide's examples and compares their output with the pages: when library output or an example changes, update the page and the test together.
 

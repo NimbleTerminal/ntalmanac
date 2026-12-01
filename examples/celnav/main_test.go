@@ -3,6 +3,7 @@
 package main
 
 import (
+	"bytes"
 	"image"
 	"image/png"
 	"math"
@@ -334,7 +335,7 @@ func TestCelNavViews(t *testing.T) {
 	if lay.tableLeft != 60 || lay.starHeader != 13 {
 		t.Errorf("layout %+v; the browser smoke test expects the tables at column 60 and the stars header on row 13", lay)
 	}
-	for _, want := range []string{"Globe (v: sky)", "3-star fix:", "☽ Moon", "Venus", "Stars: sextant"} {
+	for _, want := range []string{"Globe (v: sky, e: Earth)", "3-star fix:", "☽ Moon", "Venus", "Stars: sextant"} {
 		if !strings.Contains(ansi.Strip(content), want) {
 			t.Errorf("the view lacks %q", want)
 		}
@@ -444,5 +445,205 @@ func TestCelNavMoonAndNow(t *testing.T) {
 	apogee := time.Date(2026, 12, 11, 6, 49, 0, 0, time.UTC)
 	if near, far := moonSize(m.at), moonSize(apogee); near < far+4 {
 		t.Errorf("the Moon's dot is %.1f at perigee and %.1f at apogee", near, far)
+	}
+}
+
+// The world pictures are the size the mesh expects and the right way round: land where there is
+// land, sea where there is sea. The drawn Earth is in daylight where the Sun is up and dark where
+// it is down, with city lights on the night side only.
+func TestEarthPictures(t *testing.T) {
+	photo, _, err := image.Decode(bytes.NewReader(bluemarbleJPG))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if b := photo.Bounds(); b.Dx() != 2048 || b.Dy() != 1024 {
+		t.Errorf("photo is %dx%d, want 2048x1024", b.Dx(), b.Dy())
+	}
+	e, err := loadToon()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, img := range map[string]image.Image{"toon day": e.day, "toon dusk": e.dusk, "toon lights": e.lights} {
+		if b := img.Bounds(); b.Dx() != 1024 || b.Dy() != 512 {
+			t.Errorf("%s is %dx%d, want 1024x512", name, b.Dx(), b.Dy())
+		}
+	}
+	// The mesh puts 180° W at the picture's left edge and 90° N at its top.
+	pixel := func(img image.Image, lat, lon float64) (x, y int) {
+		b := img.Bounds()
+		return b.Min.X + int((lon+180)/360*float64(b.Dx())), b.Min.Y + int((90-lat)/180*float64(b.Dy()))
+	}
+	at := func(img image.Image, lat, lon float64) [3]int {
+		x, y := pixel(img, lat, lon)
+		r, g, bl, _ := img.At(x, y).RGBA()
+		return [3]int{int(r >> 8), int(g >> 8), int(bl >> 8)}
+	}
+	for _, c := range []struct {
+		name     string
+		lat, lon float64
+		land     bool
+	}{
+		{"central Australia", -25, 134, true},
+		{"the Sahara", 23, 10, true},
+		{"Mato Grosso", -12, -56, true},
+		{"Siberia", 65, 105, true},
+		{"mid-Pacific", 0, -140, false},
+		{"South Atlantic", -30, -15, false},
+		{"Indian Ocean", -30, 80, false},
+	} {
+		for name, img := range map[string]image.Image{"toon day": e.day, "toon dusk": e.dusk} {
+			// Land is green and the sea blue, in both palettes.
+			if got := at(img, c.lat, c.lon); (got[1] > got[2]) != c.land {
+				t.Errorf("%s at %s: color %v, land=%v", name, c.name, got, c.land)
+			}
+		}
+	}
+	// In the photograph the Sahara is sand and the mid-Pacific is deep blue.
+	if c := at(photo, 23, 10); c[0] < 150 || c[0] <= c[2] {
+		t.Errorf("photo at the Sahara: color %v, want sand", c)
+	}
+	if c := at(photo, 0, -140); c[2] <= c[0] || c[0] > 60 {
+		t.Errorf("photo at the mid-Pacific: color %v, want deep blue", c)
+	}
+
+	// With the Sun over the Gulf of Guinea, the Sahara has the day palette exactly, and the
+	// mid-Pacific, where it is night and there is no city, the dusk palette darkened.
+	noon := e.compose(onSphere(0, 0))
+	if got, want := at(noon, 23, 10), at(e.day, 23, 10); got != want {
+		t.Errorf("the Sahara at its noon: color %v, want the day palette's %v", got, want)
+	}
+	dusk := at(e.dusk, 0, -140)
+	for c := range dusk {
+		dusk[c] = int(float64(dusk[c])*nightShade + 0.5)
+	}
+	if got := at(noon, 0, -140); got != dusk {
+		t.Errorf("the mid-Pacific at its midnight: color %v, want the darkened dusk palette's %v", got, dusk)
+	}
+	// A city's light shows at its midnight in full and not at all at its noon.
+	lit, cityLat, cityLon := 0, 0.0, 0.0
+	lb := e.lights.Bounds()
+	for y := lb.Min.Y; y < lb.Max.Y; y++ {
+		for x := lb.Min.X; x < lb.Max.X; x++ {
+			if a := e.lights.NRGBAAt(x, y).A; a != 0 {
+				lit++
+				if a == 255 && cityLat == 0 {
+					cityLat, cityLon = 90-(float64(y)+0.5)/float64(lb.Dy())*180, (float64(x)+0.5)/float64(lb.Dx())*360-180
+				}
+			}
+		}
+	}
+	if lit < 500 || lit > lb.Dx()*lb.Dy()/20 || cityLat == 0 {
+		t.Fatalf("the lights picture has %d lit pixels of %d", lit, lb.Dx()*lb.Dy())
+	}
+	x, y := pixel(e.lights, cityLat, cityLon)
+	light := e.lights.NRGBAAt(x, y)
+	if got, want := at(e.compose(onSphere(-cityLat, cityLon+180)), cityLat, cityLon), [3]int{int(light.R), int(light.G), int(light.B)}; got != want {
+		t.Errorf("a city at %.1f, %.1f at its midnight: color %v, want its light %v", cityLat, cityLon, got, want)
+	}
+	if got, want := at(e.compose(onSphere(cityLat, cityLon)), cityLat, cityLon), at(e.day, cityLat, cityLon); got != want {
+		t.Errorf("a city at %.1f, %.1f at its noon: color %v, want the day palette's %v", cityLat, cityLon, got, want)
+	}
+
+	// The picture stands until the Sun moves, and the chart's own light is kept off it.
+	sun := onSphere(10, 20)
+	tex, err := earthTexture(earthToon, sun)
+	if err != nil || tex == nil {
+		t.Fatalf("toon texture: %v, %v", tex, err)
+	}
+	if again, _ := earthTexture(earthToon, sun); again != tex {
+		t.Error("the toon picture was composed again for the same Sun")
+	}
+	if moved, _ := earthTexture(earthToon, onSphere(10, 35)); moved == tex || moved == nil {
+		t.Error("the toon picture did not change when the Sun moved")
+	}
+	// The mesh's corners of the picture: its first vertex is the south pole at 180° W.
+	g := sphereMesh("earth", 1, earthColor, tex, true).geom
+	if len(g.UV) != len(g.Vertices) || g.Material == nil || g.Material.Texture != tex || !g.Material.Unlit {
+		t.Fatalf("textured sphere: %d UVs for %d vertices, material %v", len(g.UV), len(g.Vertices), g.Material)
+	}
+	if v, uv := g.Vertices[0], g.UV[0]; v.Position.Z > -0.999 || uv.U != 0 || uv.V != 1 {
+		t.Errorf("first vertex %v has UV %v, want the south pole at the bottom-left", v.Position, uv)
+	}
+	if plain := sphereMesh("earth", 1, earthColor, nil, false).geom; plain.UV != nil || plain.Material != nil {
+		t.Error("the plain sphere has a texture")
+	}
+	if tex, err := earthTexture(earthPlain, sun); tex != nil || err != nil {
+		t.Errorf("plain style: texture %v, error %v", tex, err)
+	}
+	if tex, err := earthTexture(earthPhoto, sun); tex == nil || err != nil {
+		t.Errorf("photo style: texture %v, error %v", tex, err)
+	}
+}
+
+// Each style of Earth draws a different globe, and e steps through them in the globe view only.
+func TestCelNavEarthStyles(t *testing.T) {
+	m := mustNewModel(t)
+	defer m.close()
+	m.Update(tea.WindowSizeMsg{Width: 110, Height: 32})
+	if m.earth != earthPhoto {
+		t.Fatalf("starts with earth=%s", earthNames[m.earth])
+	}
+	var shots [numEarthStyles]image.Image
+	for style := earthStyle(0); style < numEarthStyles; style++ {
+		m.earth = style
+		shots[style] = snapshot(t, m, viewGlobe)
+		if dir := os.Getenv("ALMANAC_WRITE_PNG"); dir != "" && style == earthToon {
+			writePNG(t, filepath.Join(dir, "celnav-globe-toon.png"), shots[style])
+		}
+	}
+	// The globe covers about a third of the 700,000 pixels, and each style colors it differently.
+	differing := func(a, b image.Image) int {
+		n := 0
+		for y := a.Bounds().Min.Y; y < a.Bounds().Max.Y; y++ {
+			for x := a.Bounds().Min.X; x < a.Bounds().Max.X; x++ {
+				ar, ag, ab, _ := a.At(x, y).RGBA()
+				br, bg, bb, _ := b.At(x, y).RGBA()
+				if d := max(ar, br) - min(ar, br) + max(ag, bg) - min(ag, bg) + max(ab, bb) - min(ab, bb); d>>8 > 24 {
+					n++
+				}
+			}
+		}
+		return n
+	}
+	for _, pair := range [][2]earthStyle{{earthPhoto, earthPlain}, {earthToon, earthPlain}, {earthPhoto, earthToon}} {
+		if n := differing(shots[pair[0]], shots[pair[1]]); n < 40000 {
+			t.Errorf("%s and %s globes differ in only %d pixels", earthNames[pair[0]], earthNames[pair[1]], n)
+		} else {
+			t.Logf("%s and %s globes differ in %d pixels", earthNames[pair[0]], earthNames[pair[1]], n)
+		}
+	}
+
+	m.earth, m.view = earthPhoto, viewGlobe
+	for _, want := range []earthStyle{earthToon, earthPlain, earthPhoto} {
+		m.Update(tea.KeyPressMsg{Code: 'e', Text: "e"})
+		if m.earth != want {
+			t.Fatalf("after e: earth=%s, want %s", earthNames[m.earth], earthNames[want])
+		}
+	}
+	if !strings.Contains(m.Summary(), "earth=photo") {
+		t.Errorf("summary %q does not name the earth style", m.Summary())
+	}
+	m.Update(tea.KeyPressMsg{Code: 'v', Text: "v"})
+	m.Update(tea.KeyPressMsg{Code: 'e', Text: "e"})
+	if m.earth != earthPhoto {
+		t.Errorf("e in the sky view changed the earth to %s", earthNames[m.earth])
+	}
+	if strings.Contains(m.Summary(), "earth=") {
+		t.Errorf("summary %q names the earth in the sky view", m.Summary())
+	}
+}
+
+func writePNG(t *testing.T, path string, img image.Image) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	f, err := os.Create(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	if err := png.Encode(f, img); err != nil {
+		t.Fatal(err)
 	}
 }

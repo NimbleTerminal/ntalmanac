@@ -50,6 +50,7 @@ var viewNames = [numViews]string{"globe", "sphere"}
 // chartKey is what the 3D chart was last built from; it is rebuilt when any of it changes.
 type chartKey struct {
 	view     view
+	earth    earthStyle
 	minute   int64
 	selected string
 }
@@ -76,6 +77,7 @@ type model struct {
 	hover        string // what the pointer is over in the chart, or ""
 
 	view     view
+	earth    earthStyle // what the globe's surface shows
 	chart    *ntcharts3d.Model
 	zones    *zone.Manager
 	built    chartKey
@@ -175,7 +177,7 @@ func (m *model) chartSize() (cols, rows int) {
 // rebuildChart refills the 3D chart when the view, the minute or the selection has changed, and
 // points the camera at the scene when the view has.
 func (m *model) rebuildChart() tea.Cmd {
-	key := chartKey{m.view, m.at.Unix() / 60, m.selectedStar}
+	key := chartKey{m.view, m.earth, m.at.Unix() / 60, m.selectedStar}
 	if m.hasBuilt && key == m.built {
 		return nil
 	}
@@ -197,7 +199,7 @@ func (m *model) rebuildChart() tea.Cmd {
 	}
 	// The setters only schedule a frame; the commands they return are what draw it.
 	if m.view == viewGlobe {
-		cmds = append(cmds, buildGlobe(m.chart, m.station.Lat, m.station.Lon, m.at, triad, all, m.selectedStar)...)
+		cmds = append(cmds, buildGlobe(m.chart, m.earth, m.station.Lat, m.station.Lon, m.at, triad, all, m.selectedStar)...)
 	} else {
 		cmds = append(cmds, buildSphere(m.chart, m.station.Lat, m.station.Lon, m.at, triad, all, m.selectedStar)...)
 	}
@@ -422,6 +424,10 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.stepSelection(-1)
 		case "v":
 			m.view = (m.view + 1) % numViews
+		case "e":
+			if m.view == viewGlobe {
+				m.earth = (m.earth + 1) % numEarthStyles
+			}
 		case ".":
 			m.at = m.at.Add(10 * time.Minute)
 		case ",":
@@ -486,11 +492,16 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 // Help lists the main keys. The browser's action bar carries the whole list, with the summary, in
 // one message of at most 2048 bytes, so it stops at twelve: the arrow keys and + - o (the chart),
-// k, and esc work but are not listed.
+// k, and esc work but are not listed, and the globe view lists e (which only it uses) where the
+// sky view lists j.
 func (m *model) Help() []key.Binding {
 	playLabel := "Pause"
 	if !m.playing {
 		playLabel = "Play"
+	}
+	eleventh := demohelp.Key("Scroll", "j")
+	if m.view == viewGlobe {
+		eleventh = demohelp.Key("Earth", "e")
 	}
 	return []key.Binding{
 		demohelp.Key(playLabel, "space"),
@@ -503,7 +514,7 @@ func (m *model) Help() []key.Binding {
 		demohelp.Key("Globe / sky", "v"),
 		demohelp.Key("Select star", "tab"),
 		demohelp.Key("Filter", "f"),
-		demohelp.Key("Scroll", "j"),
+		eleventh,
 		demohelp.Key("Quit", "q", "ctrl+c"),
 	}
 }
@@ -515,6 +526,9 @@ func (m *model) Summary() string {
 	}
 	sun := astro.Sun(m.at, m.station.Lat, m.station.Lon)
 	base := fmt.Sprintf("CelNav [%s]: view=%s filter=%s sun=%+.1fdeg", mode, viewNames[m.view], filterNames[m.filterIdx], sun.Altitude)
+	if m.view == viewGlobe {
+		base += " earth=" + earthNames[m.earth]
+	}
 	if m.selectedStar != "" {
 		return base + " sel=" + m.selectedStar
 	}
@@ -678,7 +692,7 @@ func (m *model) render() (string, layout) {
 	}
 	// Under the chart: what the pointer is over, or what the chart shows. It is terminal text, so
 	// it is as sharp as the tables and wraps to the chart's width.
-	caption := "Globe (v: sky): a star is overhead at its dot; its circle is everywhere it stands as high as it does here."
+	caption := "Globe (v: sky, e: Earth): a star is overhead at its dot; its circle is everywhere it stands as high as it does here."
 	if m.view == viewSphere {
 		caption = "Sky (v: globe): the horizon ring, the meridian arch, a red tick to the north, and a line to each star of the fix."
 	}
