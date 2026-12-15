@@ -136,7 +136,8 @@ func newModel() (*model, error) {
 		ntcharts3d.WithEmphasis(ntcharts3d.Emphasis{}),
 		// The workbench has its own header and caption, so the chart is the plot alone.
 		ntcharts3d.WithChrome(ntcharts3d.Chrome{HideTitle: true, HideFooter: true}),
-		// Only these keys are the chart's; the rest of the keyboard is the workbench's.
+		// Only these keys are the chart's; the rest of the keyboard is the workbench's, which also
+		// takes the zoom keys before the chart sees them (see zoomTo).
 		ntcharts3d.WithKeyMap(ntcharts3d.KeyMap{
 			OrbitLeft: []string{"left"}, OrbitRight: []string{"right"}, OrbitUp: []string{"up"}, OrbitDown: []string{"down"},
 			ZoomIn: []string{"+", "="}, ZoomOut: []string{"-", "_"}, ToggleProjection: []string{"o"},
@@ -292,8 +293,8 @@ func (m *model) togglePlay() {
 	m.lastTick = time.Time{}
 }
 
-// handleMouse handles the mouse outside the chart, which takes its own: drag to orbit, wheel to
-// zoom, click a star to select it.
+// handleMouse handles the mouse outside the chart, which takes its own drags, to orbit, and
+// clicks, to select a star.
 func (m *model) handleMouse(msg tea.MouseMsg) {
 	ev := msg.Mouse()
 	sights, _, _ := m.computeSights()
@@ -450,8 +451,21 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.scroll++
 		case "k":
 			m.scroll = max(0, m.scroll-1)
+		case "+", "=":
+			cmds = append(cmds, m.zoom(keyZoom))
+		case "-", "_":
+			cmds = append(cmds, m.zoom(1/keyZoom))
+		case "o":
+			// The other projection may keep the camera farther off: it backs away first, in the
+			// projection it is in, and then the chart changes projection.
+			other := ntcharts3d.Perspective
+			if m.chart.Camera().Projection == ntcharts3d.Perspective {
+				other = ntcharts3d.Orthographic
+			}
+			cmds = append(cmds, m.zoomTo(m.chart.Camera().Distance, m.minDistance(other)))
+			toChart()
 		default:
-			toChart() // the arrows, + - and o are bound in the chart's key map; it ignores the rest
+			toChart() // the arrows are bound in the chart's key map; it ignores the rest
 		}
 	case ntcharts3d.HoverMsg:
 		// What the pointer is over in the chart, for the caption under it.
@@ -468,7 +482,11 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 	case tea.MouseMsg:
 		m.handleMouse(v)
-		toChart()
+		if wheel, ok := v.(tea.MouseWheelMsg); ok {
+			cmds = append(cmds, m.wheel(wheel)) // the chart is not shown the wheel: see zoomTo
+		} else {
+			toChart()
+		}
 	case tea.WindowSizeMsg:
 		m.width, m.height = v.Width, v.Height
 		cols, rows := m.chartSize()
@@ -488,6 +506,63 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	}
 	cmds = append(cmds, m.rebuildChart())
 	return m, tea.Batch(cmds...)
+}
+
+// The chart's own zoom is a tenth of the camera's distance for each wheel event, which a
+// trackpad sends many of in one stroke, and it stops only at 0.15 and 100: inside the globe, and
+// far out of sight of it.
+const (
+	wheelZoom   = 0.97 // what one wheel event multiplies or divides the distance by
+	keyZoom     = 0.9  // and one press of + or -
+	maxDistance = 5.0
+)
+
+// minDistance is how near the camera may come, in a projection, to the middle of what it is
+// looking at. A perspective camera cuts away whatever is nearer its eye than 0.3% of that distance
+// (its near clipping plane), while an orthographic one holds its eye outside the scene and uses the
+// distance for scale.
+func (m *model) minDistance(p ntcharts3d.Projection) float64 {
+	switch {
+	case m.view == viewSphere:
+		return 1.3 // the north tick ends 1.24 from the point the camera looks at
+	case p == ntcharts3d.Perspective:
+		return 1.2 // nearer than this the picture of the Earth is a blur
+	default:
+		return 1.05 // the observer's dot, the outermost mark on the globe, is at 1.012
+	}
+}
+
+// zoomTo moves the camera to a distance, or as near to it as nearest and maxDistance allow. The
+// wheel and the zoom keys come here and are not shown to the chart, which would take its own
+// step past the limit and draw that before it could be brought back.
+func (m *model) zoomTo(distance, nearest float64) tea.Cmd {
+	now := m.chart.Camera().Distance
+	if distance = min(max(distance, nearest), maxDistance); math.Abs(distance-now) < 1e-9 {
+		return nil
+	}
+	return m.chart.Zoom(distance / now)
+}
+
+// zoom multiplies the camera's distance by factor, within the limits.
+func (m *model) zoom(factor float64) tea.Cmd {
+	c := m.chart.Camera()
+	return m.zoomTo(c.Distance*factor, m.minDistance(c.Projection))
+}
+
+// wheel zooms the chart for a wheel event over it. A sideways wheel does nothing there.
+func (m *model) wheel(msg tea.MouseWheelMsg) tea.Cmd {
+	_, lay := m.render()
+	cols, rows := m.chartSize()
+	if msg.X < 0 || msg.X >= cols || msg.Y <= lay.boxBottom || msg.Y > lay.boxBottom+rows {
+		return nil
+	}
+	switch msg.Button {
+	case tea.MouseWheelUp:
+		return m.zoom(wheelZoom)
+	case tea.MouseWheelDown:
+		return m.zoom(1 / wheelZoom)
+	}
+	return nil
 }
 
 // Help lists the main keys. The browser's action bar carries the whole list, with the summary, in

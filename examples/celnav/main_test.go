@@ -9,6 +9,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -645,5 +646,254 @@ func writePNG(t *testing.T, path string, img image.Image) {
 	defer f.Close()
 	if err := png.Encode(f, img); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// A drag turns the chart the way the pointer moves, as if it had hold of the surface: to the
+// right brings what was on the left into view, and down brings the top toward the viewer.
+func TestCelNavDragFollowsPointer(t *testing.T) {
+	for _, v := range []view{viewGlobe, viewSphere} {
+		m := mustNewModel(t)
+		m.Update(tea.WindowSizeMsg{Width: 110, Height: 32})
+		m.view = v
+		m.Update(tea.KeyPressMsg{Code: ' ', Text: " "}) // pause, and build this view's chart
+		m.View()                                        // records where the chart is on the screen
+		before := waitForChart(t, m)
+		m.Update(tea.MouseClickMsg{X: 20, Y: 10, Button: tea.MouseLeft})
+		m.Update(tea.MouseMotionMsg{X: 23, Y: 10, Button: tea.MouseLeft})
+		right := m.chart.Camera()
+		// The camera's azimuth is the longitude it looks down on: for the surface to go right
+		// with the pointer, the camera goes the other way round, 2° a column.
+		if d := right.Beta - before.Beta; math.Abs(d+6) > 1e-9 {
+			t.Errorf("%s: dragging 3 columns right changed the azimuth by %+.1f°, want -6.0°", viewNames[v], d)
+		}
+		m.Update(tea.MouseMotionMsg{X: 23, Y: 12, Button: tea.MouseLeft})
+		down := m.chart.Camera()
+		if d := down.Alpha - right.Alpha; math.Abs(d-4) > 1e-9 || down.Beta != right.Beta {
+			t.Errorf("%s: dragging 2 rows down changed the elevation by %+.1f° and the azimuth by %+.1f°, want +4.0° and 0", viewNames[v], d, down.Beta-right.Beta)
+		}
+		m.Update(tea.MouseMotionMsg{X: 18, Y: 12, Button: tea.MouseLeft})
+		if d := m.chart.Camera().Beta - down.Beta; math.Abs(d-10) > 1e-9 {
+			t.Errorf("%s: dragging 5 columns left changed the azimuth by %+.1f°, want +10.0°", viewNames[v], d)
+		}
+		m.Update(tea.MouseReleaseMsg{X: 18, Y: 12, Button: tea.MouseLeft})
+		// With the button up the pointer only hovers.
+		after := m.chart.Camera()
+		m.Update(tea.MouseMotionMsg{X: 30, Y: 12})
+		if got := m.chart.Camera(); got.Beta != after.Beta || got.Alpha != after.Alpha {
+			t.Errorf("%s: moving without a button turned the chart", viewNames[v])
+		}
+		m.close()
+	}
+}
+
+// The chart queues a frame of its camera each time the camera changes, and draws every one it
+// queues. So a drag step, a wheel event or a zoom key must change the camera once, straight to
+// where it belongs: moved by the chart and then corrected, it is drawn turned the wrong way first.
+func TestCelNavOnePosePerEvent(t *testing.T) {
+	m := mustNewModel(t)
+	defer m.close()
+	m.Update(tea.WindowSizeMsg{Width: 110, Height: 32})
+	m.Update(tea.KeyPressMsg{Code: ' ', Text: " "})
+	waitForChart(t, m)
+	// The chart counts its camera's poses in an unexported field, which reflection may read.
+	seq := reflect.ValueOf(m.chart).Elem().FieldByName("seq")
+	if !seq.IsValid() {
+		t.Skip("this ntcharts3d does not count poses in a field named seq")
+	}
+	poses := func(msg tea.Msg) uint64 {
+		before := seq.Uint()
+		m.Update(msg)
+		return seq.Uint() - before
+	}
+	plus, minus := tea.KeyPressMsg{Code: '+', Text: "+"}, tea.KeyPressMsg{Code: '-', Text: "-"}
+	wheelIn := tea.MouseWheelMsg{X: 20, Y: 10, Button: tea.MouseWheelUp}
+
+	m.Update(tea.MouseClickMsg{X: 20, Y: 10, Button: tea.MouseLeft})
+	for x := 21; x <= 24; x++ {
+		if n := poses(tea.MouseMotionMsg{X: x, Y: 10, Button: tea.MouseLeft}); n != 1 {
+			t.Errorf("a drag to column %d moved the camera %d times, want once", x, n)
+		}
+	}
+	if n := poses(tea.MouseMotionMsg{X: 22, Y: 12, Button: tea.MouseLeft, Mod: tea.ModShift}); n != 1 {
+		t.Errorf("a shift-drag moved the camera %d times, want once", n)
+	}
+	m.Update(tea.MouseReleaseMsg{X: 22, Y: 12, Button: tea.MouseLeft})
+
+	for name, msg := range map[string]tea.Msg{"a wheel event": wheelIn, "+": plus, "-": minus} {
+		if n := poses(msg); n != 1 {
+			t.Errorf("%s moved the camera %d times, want once", name, n)
+		}
+	}
+	// At the limit there is nowhere to go, and nothing to draw.
+	for range 200 {
+		m.Update(wheelIn)
+	}
+	for name, msg := range map[string]tea.Msg{"a wheel event": wheelIn, "+": plus} {
+		if n := poses(msg); n != 0 {
+			t.Errorf("at the nearest distance, %s moved the camera %d times, want none", name, n)
+		}
+	}
+	// Changing projection may move the limit: the camera backs off first, then the chart switches.
+	if n := poses(tea.KeyPressMsg{Code: 'o', Text: "o"}); n > 2 {
+		t.Errorf("o moved the camera %d times, want at most twice", n)
+	}
+}
+
+// A shift-drag slides the scene under the pointer, sideways as well as up and down.
+func TestCelNavShiftDragSlides(t *testing.T) {
+	m := mustNewModel(t)
+	defer m.close()
+	m.Update(tea.WindowSizeMsg{Width: 110, Height: 32})
+	m.Update(tea.KeyPressMsg{Code: ' ', Text: " "})
+	before := waitForChart(t, m)
+	// What a bare chart does with the same shift-drag, which is already right.
+	m.Update(tea.MouseClickMsg{X: 20, Y: 10, Button: tea.MouseLeft})
+	m.chart.Update(tea.MouseMotionMsg{X: 23, Y: 10, Button: tea.MouseLeft, Mod: tea.ModShift})
+	want := m.chart.Camera().Target
+	m.Update(tea.MouseReleaseMsg{X: 23, Y: 10, Button: tea.MouseLeft})
+	m.chart.SetCamera(before)
+
+	m.Update(tea.MouseClickMsg{X: 20, Y: 10, Button: tea.MouseLeft})
+	m.Update(tea.MouseMotionMsg{X: 23, Y: 10, Button: tea.MouseLeft, Mod: tea.ModShift})
+	got := m.chart.Camera()
+	m.Update(tea.MouseReleaseMsg{X: 23, Y: 10, Button: tea.MouseLeft})
+	if got.Target == before.Target {
+		t.Fatal("a shift-drag did not slide the scene")
+	}
+	if got.Target != want || got.Beta != before.Beta {
+		t.Errorf("a shift-drag 3 columns right moved the target to %v and the azimuth by %+.1f°, want %v and 0", got.Target, got.Beta-before.Beta, want)
+	}
+}
+
+// waitForChart returns once the chart answers the mouse at column 20, row 10, with its camera as
+// it was. The zone manager reads the screen on its own goroutine, so a drag is tried until one
+// takes.
+func waitForChart(t *testing.T, m *model) ntcharts3d.Camera {
+	t.Helper()
+	m.View() // records where the chart is on the screen
+	before := m.chart.Camera()
+	for range 500 {
+		m.Update(tea.MouseClickMsg{X: 20, Y: 10, Button: tea.MouseLeft})
+		m.Update(tea.MouseMotionMsg{X: 21, Y: 10, Button: tea.MouseLeft})
+		m.Update(tea.MouseReleaseMsg{X: 21, Y: 10, Button: tea.MouseLeft})
+		if m.chart.Camera().Beta != before.Beta {
+			m.chart.SetCamera(before)
+			return before
+		}
+		time.Sleep(time.Millisecond)
+	}
+	t.Fatal("a drag at column 20, row 10 does not turn the chart")
+	return before
+}
+
+// The wheel zooms the chart 3% an event, not the chart's own 10%, and neither it nor + and -
+// take the camera past its limits.
+func TestCelNavGentleZoom(t *testing.T) {
+	m := mustNewModel(t)
+	defer m.close()
+	m.Update(tea.WindowSizeMsg{Width: 110, Height: 32})
+	m.Update(tea.KeyPressMsg{Code: ' ', Text: " "})
+	start := waitForChart(t, m).Distance
+
+	wheel := func(b tea.MouseButton) float64 {
+		m.Update(tea.MouseWheelMsg{X: 20, Y: 10, Button: b})
+		return m.chart.Camera().Distance
+	}
+	if got, want := wheel(tea.MouseWheelUp), start*wheelZoom; math.Abs(got-want) > 1e-9 {
+		t.Errorf("one wheel event in: distance %.4f, want %.4f", got, want)
+	}
+	if got := wheel(tea.MouseWheelDown); math.Abs(got-start) > 1e-9 {
+		t.Errorf("one wheel event back out: distance %.4f, want %.4f", got, start)
+	}
+	// Over the tables the wheel scrolls them and leaves the chart alone.
+	m.Update(tea.MouseWheelMsg{X: tableX(m), Y: 20, Button: tea.MouseWheelUp})
+	if got := m.chart.Camera().Distance; math.Abs(got-start) > 1e-9 {
+		t.Errorf("the wheel over the tables zoomed the chart to %.4f", got)
+	}
+
+	var got float64
+	for range 200 {
+		got = wheel(tea.MouseWheelUp)
+	}
+	if math.Abs(got-1.05) > 1e-9 {
+		t.Errorf("200 wheel events in: distance %.4f, want the globe's limit 1.05", got)
+	}
+	// In perspective the limit is farther out, and switching projection moves the camera to it.
+	m.Update(tea.KeyPressMsg{Code: 'o', Text: "o"})
+	if cam := m.chart.Camera(); cam.Projection != ntcharts3d.Perspective || math.Abs(cam.Distance-1.2) > 1e-9 {
+		t.Errorf("after o: projection %v at distance %.4f, want perspective at 1.2", cam.Projection, cam.Distance)
+	}
+	m.Update(tea.KeyPressMsg{Code: 'o', Text: "o"})
+	for range 200 {
+		got = wheel(tea.MouseWheelDown)
+	}
+	if math.Abs(got-maxDistance) > 1e-9 {
+		t.Errorf("200 wheel events out: distance %.4f, want the limit %.2f", got, maxDistance)
+	}
+	for range 100 {
+		m.Update(tea.KeyPressMsg{Code: '+', Text: "+"})
+	}
+	if got := m.chart.Camera().Distance; math.Abs(got-1.05) > 1e-9 {
+		t.Errorf("100 presses of +: distance %.4f, want the limit 1.05", got)
+	}
+	// One press of - is still the chart's own step.
+	m.Update(tea.KeyPressMsg{Code: '-', Text: "-"})
+	if got, want := m.chart.Camera().Distance, 1.05/0.9; math.Abs(got-want) > 1e-9 {
+		t.Errorf("one press of -: distance %.4f, want %.4f", got, want)
+	}
+	// The sky view has its own limit.
+	m.Update(tea.KeyPressMsg{Code: 'v', Text: "v"})
+	for range 100 {
+		m.Update(tea.KeyPressMsg{Code: '+', Text: "+"})
+	}
+	if got := m.chart.Camera().Distance; math.Abs(got-1.3) > 1e-9 {
+		t.Errorf("sky view, 100 presses of +: distance %.4f, want the limit 1.3", got)
+	}
+}
+
+// At its nearest the camera still shows everything drawn: looking straight down on the observer,
+// the white dot there (the outermost mark on the globe) is not cut away by the chart's near
+// clipping plane, in either projection. In perspective, bringing the eye inside the limit cuts it
+// away; an orthographic view holds its eye outside the scene and keeps drawing it.
+func TestCelNavZoomStopsBeforeClipping(t *testing.T) {
+	m := mustNewModel(t)
+	defer m.close()
+	m.Update(tea.WindowSizeMsg{Width: 110, Height: 32})
+	// The middle of the picture, where the observer is when the camera is overhead.
+	whiteAtCenter := func(distance float64, proj ntcharts3d.Projection) int {
+		snapshot(t, m, viewGlobe)
+		cam := m.chart.Camera()
+		cam.Alpha, cam.Beta, cam.Distance, cam.Projection = m.station.Lat, m.station.Lon, distance, proj
+		m.chart.SetCamera(cam)
+		img, _, err := m.chart.Snapshot(1000, 700)
+		if err != nil {
+			t.Fatal(err)
+		}
+		n := 0
+		for y := 300; y < 400; y++ {
+			for x := 450; x < 550; x++ {
+				if r, g, b, _ := img.At(x, y).RGBA(); r>>8 > 240 && g>>8 > 240 && b>>8 > 240 {
+					n++
+				}
+			}
+		}
+		return n
+	}
+	for _, proj := range []ntcharts3d.Projection{ntcharts3d.Orthographic, ntcharts3d.Perspective} {
+		cam := m.chart.Camera()
+		cam.Projection = proj
+		m.chart.SetCamera(cam)
+		limit := m.minDistance(m.chart.Camera().Projection)
+		if n := whiteAtCenter(limit, proj); n < 20 {
+			t.Errorf("projection %v at its limit %.2f: %d white pixels of the observer's dot, so it is clipped", proj, limit, n)
+		}
+		if proj == ntcharts3d.Perspective {
+			if n := whiteAtCenter(1.0, proj); n != 0 {
+				t.Errorf("projection %v at 1.0, inside the limit: %d white pixels, so this test would not see clipping", proj, n)
+			}
+		} else if n := whiteAtCenter(1.0, proj); n < 20 {
+			t.Errorf("projection %v at 1.0: %d white pixels of the observer's dot, so it is clipped", proj, n)
+		}
 	}
 }
