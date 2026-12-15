@@ -280,7 +280,7 @@ Limits: two tidal extremes less than about a minute apart (a sub-millimeter ripp
 
 ## Open Collaboration
 
-Run `task ci` before submitting changes. It checks Go formatting and module tidiness, vets across six targets (`darwin`, `linux`, `windows`, and `js/wasm`), runs the test suite (including fuzz seed corpora), and verifies `js/wasm` and native builds. The examples module requires Go 1.26.8 or newer. To run the full check, use the development toolchain pinned in [go.mod](./go.mod) and [Task](https://taskfile.dev).
+Run `task ci` before submitting changes. It checks Go formatting and module tidiness, vets across six targets (`darwin`, `linux`, `windows`, and `js/wasm`), runs the test suite (including fuzz seed corpora), and verifies `js/wasm` and native builds. The examples module requires Go 1.27.0 or newer. To run the full check, use the development toolchain pinned in [go.mod](./go.mod) and [Task](https://taskfile.dev).
 
 Fuzz targets (`FuzzXxx` functions in `fuzz_test.go` files across `tide`, `astro`, and `cmd/ntalmanac`) cover NOAA JSON parsing, tide prediction invariants, celestial/planetary/star reductions, and CLI flag handling. `go test` runs their seed corpora. `task fuzz-smoke` runs every target briefly the way the NimbleTerminal fuzzing fleet at [fuzz.nimbleterminal.com](https://fuzz.nimbleterminal.com) (`ntfuzz`) does, one process on one CPU; `task fuzz TARGET=FuzzParseNOAA FUZZTIME=5m` works one target harder. Commit any crash reproducer under `testdata/fuzz/` alongside its fix so it stays a regression test.
 
