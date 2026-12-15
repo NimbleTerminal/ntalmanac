@@ -394,9 +394,9 @@ func (f StarFrame) Position(s Star) Position {
 	return apparent(alt, az)
 }
 
-// ForEachCatalogStar calls fn for every embedded SKY2000 star with Vmag <= maxVmag (in brightest-
-// first order), passing its apparent local horizon unit vector (east, north, up). It allocates no
-// memory after the one-time catalog initialization.
+// ForEachCatalogStar calls fn for every embedded SKY2000 star with Vmag <= maxVmag (in
+// brightest-first order), passing its apparent local horizon unit vector (east, north, up). It
+// allocates no memory after the one-time catalog initialization.
 func (f StarFrame) ForEachCatalogStar(maxVmag float64, fn func(s Star, east, north, up float64)) {
 	loadCatalog()
 	dt := f.dtYears
