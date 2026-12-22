@@ -23,6 +23,7 @@ body {
 
 body {
   display: grid;
+  grid-template-columns: minmax(0, 1fr); /* so the terminal narrows with the window */
   grid-template-rows: auto auto minmax(0, 1fr) auto;
 }
 
