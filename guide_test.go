@@ -43,11 +43,11 @@ func TestGuideOutput(t *testing.T) {
 		must(err)
 		st, err := noaa.Station(info.ID)
 		must(err)
-		day := time.Date(2026, 6, 12, 0, 0, 0, 0, ny)
+		day, next := astro.LocalDay(2026, 6, 12, ny)
 		clock := func(x time.Time) string { return x.Round(time.Minute).In(ny).Format("15:04") }
 		datum := st.DefaultDatum()
 		fmt.Fprintf(&b, "%s (%s), %.1f km away · heights m above %s\n", st.Name, st.ID, km, datum)
-		events, err := st.Extremes(day, day.AddDate(0, 0, 1), datum)
+		events, err := st.Extremes(day, next, datum)
 		must(err)
 		for _, e := range events {
 			fmt.Fprintf(&b, "  %s  %-4s %5.2f\n", clock(e.Time), e.Kind, e.Height)

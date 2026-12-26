@@ -63,10 +63,33 @@ func dayStart(y int, m time.Month, d int, loc *time.Location) time.Time {
 	return midnight
 }
 
+// LocalDay returns the bounds [start, end) of the calendar date year-month-day in loc, as UTC
+// times. It is the day SunEvents and MoonEvents report on, and the range to ask anything else
+// for that is to be listed with them, such as a day's high and low waters.
+//
+// A day is not always 24 hours, nor from midnight to midnight. It is 23 or 25 hours where the
+// clocks change during it. Where they fall back across midnight, so that 00:00 comes twice, it
+// starts at the first. Where they skip midnight it starts when they resume, and a date they skip
+// entirely is empty: start equals end. Bounds built from time.Date at 00:00 can be wrong on
+// those days, depending on the zone. The end of one date is the start of the next.
+//
+// The date is taken as numbers, so that no zone's clock can move it to another day; month and day
+// are normalised as time.Date normalises them (day 0 is the last of the month before). A nil loc
+// means UTC.
+func LocalDay(year int, month time.Month, day int, loc *time.Location) (start, end time.Time) {
+	if loc == nil {
+		loc = time.UTC
+	}
+	return dayStart(year, month, day, loc).UTC(), dayStart(year, month, day+1, loc).UTC()
+}
+
 // localDay returns the bounds [start, end) of the calendar day of day in loc.
 func localDay(day time.Time, loc *time.Location) (start, end time.Time) {
+	if loc == nil {
+		loc = time.UTC
+	}
 	y, m, d := day.In(loc).Date()
-	return dayStart(y, m, d, loc), dayStart(y, m, d+1, loc)
+	return LocalDay(y, m, d, loc)
 }
 
 // sample is f evaluated on [start, end] every scanStep (the last sample is exactly end).
@@ -113,8 +136,9 @@ func bisect(lo, hi time.Time, after func(time.Time) bool) time.Time {
 	return hi.Round(time.Millisecond)
 }
 
-// SunEvents returns the Sun's events at (lat, lon) on the calendar day of day in loc, from local
-// midnight to the next local midnight.
+// SunEvents returns the Sun's events at (lat, lon) on the calendar day of day in loc: the day
+// LocalDay bounds, from local midnight to the next local midnight wherever the clocks keep both.
+// A nil loc means UTC.
 func SunEvents(day time.Time, loc *time.Location, lat, lon float64) SunTimes {
 	start, end := localDay(day, loc)
 	alt := func(t time.Time) float64 { a, _, _ := sunGeometric(t, lat, lon); return a }
@@ -137,8 +161,9 @@ func SunEvents(day time.Time, loc *time.Location, lat, lon float64) SunTimes {
 	return st
 }
 
-// MoonEvents returns the Moon's rise and set at (lat, lon) on the calendar day of day in loc, from
-// local midnight to the next local midnight.
+// MoonEvents returns the Moon's rise and set at (lat, lon) on the calendar day of day in loc: the
+// day LocalDay bounds, from local midnight to the next local midnight wherever the clocks keep
+// both. A nil loc means UTC.
 func MoonEvents(day time.Time, loc *time.Location, lat, lon float64) MoonTimes {
 	start, end := localDay(day, loc)
 	// Rise and set are when the geocentric altitude of the center reaches 0.7275π − 34′ (Meeus

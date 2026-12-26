@@ -258,6 +258,78 @@ func TestLocalDayAtMidnightTransition(t *testing.T) {
 	}
 }
 
+// LocalDay bounds a calendar date by its numbers: from its first midnight where the clocks repeat
+// midnight, from where they resume where they skip it, and to where the next date starts.
+func TestLocalDay(t *testing.T) {
+	for _, tc := range []struct {
+		zone             string
+		y                int
+		m                time.Month
+		d                int
+		startUTC, endUTC string
+	}{
+		{"America/New_York", 2026, 6, 12, "2026-06-12T04:00:00Z", "2026-06-13T04:00:00Z"},
+		{"America/New_York", 2026, 3, 8, "2026-03-08T05:00:00Z", "2026-03-09T04:00:00Z"},   // 23 hours
+		{"America/New_York", 2026, 11, 1, "2026-11-01T04:00:00Z", "2026-11-02T05:00:00Z"},  // 25 hours
+		{"Asia/Amman", 2021, 10, 29, "2021-10-28T21:00:00Z", "2021-10-29T22:00:00Z"},       // 01:00 back to 00:00: the first midnight
+		{"America/Santiago", 2026, 9, 6, "2026-09-06T04:00:00Z", "2026-09-07T03:00:00Z"},   // 00:00 on to 01:00
+		{"Pacific/Apia", 2011, 12, 30, "2011-12-30T10:00:00Z", "2011-12-30T10:00:00Z"},     // the date was skipped: empty
+		{"America/New_York", 2026, 12, 32, "2027-01-01T05:00:00Z", "2027-01-02T05:00:00Z"}, // normalised, as time.Date does
+	} {
+		loc, err := time.LoadLocation(tc.zone)
+		if err != nil {
+			t.Fatal(err)
+		}
+		start, end := LocalDay(tc.y, tc.m, tc.d, loc)
+		if got, want := start.UTC().Format(time.RFC3339), tc.startUTC; got != want {
+			t.Errorf("%s %d-%02d-%02d starts %s, want %s", tc.zone, tc.y, tc.m, tc.d, got, want)
+		}
+		if got, want := end.UTC().Format(time.RFC3339), tc.endUTC; got != want {
+			t.Errorf("%s %d-%02d-%02d ends %s, want %s", tc.zone, tc.y, tc.m, tc.d, got, want)
+		}
+		if next, _ := LocalDay(tc.y, tc.m, tc.d+1, loc); !next.Equal(end) {
+			t.Errorf("%s %d-%02d-%02d ends %s, but the next date starts %s", tc.zone, tc.y, tc.m, tc.d, end, next)
+		}
+		if start.Location() != time.UTC || end.Location() != time.UTC {
+			t.Errorf("%s: LocalDay returned times in %s and %s, want UTC", tc.zone, start.Location(), end.Location())
+		}
+	}
+}
+
+// It is the day SunEvents and MoonEvents report on.
+func TestLocalDayIsTheEventsDay(t *testing.T) {
+	amman, err := time.LoadLocation("Asia/Amman")
+	if err != nil {
+		t.Fatal(err)
+	}
+	start, end := LocalDay(2021, 10, 29, amman)
+	// Any instant of the day, its first hour included, gives the same events, and they lie in it.
+	want := SunEvents(start, amman, 31.95, 35.93)
+	for _, at := range []time.Time{start.Add(30 * time.Minute), start.Add(90 * time.Minute), end.Add(-time.Second)} {
+		if got := SunEvents(at, amman, 31.95, 35.93); got != want {
+			t.Errorf("SunEvents(%s) = %+v, want the day's, %+v", at.In(amman), got, want)
+		}
+	}
+	if !want.HasRise || want.Rise.Before(start) || !want.Rise.Before(end) || !want.HasSet || want.Set.Before(start) || !want.Set.Before(end) {
+		t.Errorf("sunrise %s and sunset %s are not both in [%s, %s)", want.Rise, want.Set, start, end)
+	}
+}
+
+// A nil location means UTC, as it does to the time package's Location methods.
+func TestNilLocationIsUTC(t *testing.T) {
+	day := time.Date(2026, 6, 12, 15, 0, 0, 0, time.UTC)
+	if got, want := SunEvents(day, nil, stamfordLat, stamfordLon), SunEvents(day, time.UTC, stamfordLat, stamfordLon); got != want {
+		t.Errorf("SunEvents with a nil location = %+v, want UTC's %+v", got, want)
+	}
+	if got, want := MoonEvents(day, nil, stamfordLat, stamfordLon), MoonEvents(day, time.UTC, stamfordLat, stamfordLon); got != want {
+		t.Errorf("MoonEvents with a nil location = %+v, want UTC's %+v", got, want)
+	}
+	gs, ge := LocalDay(2026, 6, 12, nil)
+	if ws, we := LocalDay(2026, 6, 12, time.UTC); !gs.Equal(ws) || !ge.Equal(we) {
+		t.Errorf("LocalDay with a nil location = [%s, %s), want UTC's [%s, %s)", gs, ge, ws, we)
+	}
+}
+
 func TestMoonriseAcrossSkippedMidnight(t *testing.T) {
 	loc, err := time.LoadLocation("America/Santiago")
 	if err != nil {

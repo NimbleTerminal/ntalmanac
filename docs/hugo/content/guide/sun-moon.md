@@ -31,6 +31,8 @@ Moon alt 25.0° az 277.7°
 ev := astro.SunEvents(day, loc, lat, lon)
 ```
 
+The day is the calendar date of `day` in `loc`, whatever time of day it carries. `astro.LocalDay` returns that day's two ends; see [Time zones and days]({{< relref "time" >}}).
+
 | Field | Meaning |
 | --- | --- |
 | `Rise`, `Set` | Upper limb on the horizon. Valid only when `HasRise`, `HasSet` are true |

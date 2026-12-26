@@ -59,13 +59,13 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
-	day := time.Date(2026, 6, 12, 0, 0, 0, 0, loc) // local midnight
+	day, next := astro.LocalDay(2026, 6, 12, loc) // the local day's two ends, in UTC
 	clock := func(t time.Time) string { return t.Round(time.Minute).In(loc).Format("15:04") }
 
 	datum := st.DefaultDatum()
 	fmt.Printf("%s (%s), %.1f km away · heights m above %s\n", st.Name, st.ID, km, datum)
 
-	events, err := st.Extremes(day, day.AddDate(0, 0, 1), datum)
+	events, err := st.Extremes(day, next, datum)
 	if err != nil {
 		log.Fatal(err)
 	}

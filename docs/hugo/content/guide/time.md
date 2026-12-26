@@ -23,11 +23,14 @@ The pack stores NOAA's fixed offset (`st.UTCOffset`, `-5h` for Stamford) and a f
 
 ## "Today" is a local day
 
-A day of tides runs from local midnight to local midnight. Build the day in the display zone and let `AddDate` find the next midnight, which keeps 23-hour and 25-hour daylight-saving days right:
+A day of tides runs from local midnight to local midnight. `astro.LocalDay` gives the two ends of a calendar date in the display zone, as UTC instants:
 
 ```go
-day := time.Date(2026, 6, 12, 0, 0, 0, 0, loc)
-events, err := st.Extremes(day, day.AddDate(0, 0, 1), datum)
+start, end := astro.LocalDay(2026, 6, 12, loc)
+events, err := st.Extremes(start, end, datum)
+sun := astro.SunEvents(start, loc, st.Lat, st.Lon) // the same day
 ```
+
+It keeps the 23-hour and 25-hour days of a daylight-saving change right, and the days a midnight built with `time.Date` gets wrong: where the clocks skip midnight the day starts when they resume, and where they fall back across it, so that 00:00 comes twice, it starts at the first. `SunEvents` and `MoonEvents` report on the day `LocalDay` bounds, so the tides and the sky listed together cover the same hours.
 
 `time.Time.Format` truncates to the minute. `t.Round(time.Minute)` first, as in [Getting started]({{< relref "getting-started" >}}), matches how NOAA and the CLI print times.
