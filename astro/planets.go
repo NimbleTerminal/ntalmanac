@@ -146,7 +146,27 @@ func planetMagnitude(name PlanetName, rSun, delta, rEarth float64, geoEq [3]floa
 	}
 }
 
-func computePlanet(idx int, jd, je, T, lat, lon, gast float64, ex, ey, ez, rEarth float64, aberr [3]float64, mTrue [9]float64) PlanetState {
+// planetFrame is what every planet's place at one instant shares: the time arguments, the Earth's
+// heliocentric position, the aberration and the rotation to the equator and equinox of date.
+type planetFrame struct {
+	jd, T, gast        float64 // Julian Day (UT), Julian centuries of TT from J2000.0, Greenwich apparent sidereal time
+	ex, ey, ez, rEarth float64 // the Earth, J2000 heliocentric ecliptic (AU), and its distance from the Sun
+	aberr              [3]float64
+	mTrue              [9]float64
+}
+
+func newPlanetFrame(t time.Time) planetFrame {
+	jd := julianDay(t)
+	je := jde(jd)
+	f := planetFrame{jd: jd, T: (je - 2451545) / 36525, gast: siderealTime(jd), aberr: annualAberrationJ2000(je), mTrue: j2000ToTrueMatrix(je)}
+	f.ex, f.ey, f.ez, f.rEarth = heliocentricJ2000Ecl(earthOrbit, f.T)
+	return f
+}
+
+// planet returns the state of planetOrbits[idx] seen from (lat, lon).
+func (f planetFrame) planet(idx int, lat, lon float64) PlanetState {
+	jd, T, gast := f.jd, f.T, f.gast
+	ex, ey, ez, rEarth, aberr, mTrue := f.ex, f.ey, f.ez, f.rEarth, f.aberr, f.mTrue
 	entry := planetOrbits[idx]
 	px, py, pz, rSun := heliocentricJ2000Ecl(entry.orb, T)
 	dx, dy, dz := px-ex, py-ey, pz-ez
@@ -200,17 +220,10 @@ func computePlanet(idx int, jd, je, T, lat, lon, gast float64, ex, ey, ez, rEart
 // Planets returns the apparent positions and magnitudes of Mercury, Venus, Mars, Jupiter, and
 // Saturn at t seen from (lat, lon) in degrees.
 func Planets(t time.Time, lat, lon float64) [5]PlanetState {
-	jd := julianDay(t)
-	je := jde(jd)
-	T := (je - 2451545) / 36525
-	gast := siderealTime(jd)
-	ex, ey, ez, rEarth := heliocentricJ2000Ecl(earthOrbit, T)
-	aberr := annualAberrationJ2000(je)
-	mTrue := j2000ToTrueMatrix(je)
-
+	f := newPlanetFrame(t)
 	var out [5]PlanetState
-	for i := 0; i < len(planetOrbits); i++ {
-		out[i] = computePlanet(i, jd, je, T, lat, lon, gast, ex, ey, ez, rEarth, aberr, mTrue)
+	for i := range out {
+		out[i] = f.planet(i, lat, lon)
 	}
 	return out
 }
@@ -222,14 +235,7 @@ func Planet(name PlanetName, t time.Time, lat, lon float64) (PlanetState, error)
 	key := strings.ToLower(strings.TrimSpace(string(name)))
 	for i := 0; i < len(planetOrbits); i++ {
 		if strings.ToLower(string(planetOrbits[i].name)) == key {
-			jd := julianDay(t)
-			je := jde(jd)
-			T := (je - 2451545) / 36525
-			gast := siderealTime(jd)
-			ex, ey, ez, rEarth := heliocentricJ2000Ecl(earthOrbit, T)
-			aberr := annualAberrationJ2000(je)
-			mTrue := j2000ToTrueMatrix(je)
-			return computePlanet(i, jd, je, T, lat, lon, gast, ex, ey, ez, rEarth, aberr, mTrue), nil
+			return newPlanetFrame(t).planet(i, lat, lon), nil
 		}
 	}
 	return PlanetState{}, fmt.Errorf("astro: unknown planet %q (available: Mercury, Venus, Mars, Jupiter, Saturn)", name)
