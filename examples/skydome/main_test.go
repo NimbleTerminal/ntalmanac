@@ -131,3 +131,66 @@ func TestSkyDomeKeyboardSelection(t *testing.T) {
 		t.Errorf("left moved back %s, want 15m", got)
 	}
 }
+
+// Every star a click can select has a key: j and k walk all the stars that are up and within the
+// magnitude limit, named or not, from the brightest, where tab walks only the named ones.
+func TestSkyDomeKeyboardReachesEveryStar(t *testing.T) {
+	m := newModel()
+	press := func(r rune) { m.Update(tea.KeyPressMsg{Code: r, Text: string(r)}) }
+
+	// A star with no name that a click selects.
+	var clicked skySelection
+	frame := astro.NewStarFrame(m.at, m.site().Lat, m.site().Lon)
+	up := 0
+	frame.ForEachCatalogStar(m.limitMag(), func(s astro.Star, east, north, alt float64) {
+		if alt <= 0 {
+			return
+		}
+		up++
+		if clicked.active() || s.Name != "" {
+			return
+		}
+		px, py := projectDome(east, north, alt, domeCX, domeCY, domeR)
+		if hit := hitTestDome(m.site(), m.at, m.limitMag(), px, py); hit.kind == "star" && hit.star.Name == "" {
+			clicked = hit
+		}
+	})
+	if !clicked.active() {
+		t.Fatal("no click selects a star without a name")
+	}
+	for _, s := range selectableTargets(m.site(), m.at, m.limitMag()) {
+		if s.key() == clicked.key() {
+			t.Fatalf("tab reaches %s: the fixture wants a star it does not", clicked.shortLabel())
+		}
+	}
+
+	press('j')
+	if m.sel.kind != "star" {
+		t.Fatalf("j selected %q, want the brightest star that is up", m.sel.key())
+	}
+	brightest := m.sel
+	seen := map[string]bool{brightest.key(): true}
+	for range up - 1 {
+		press('j')
+		if m.sel.kind != "star" || m.sel.star.Vmag < brightest.star.Vmag {
+			t.Fatalf("j selected %q (V %.2f) after the brightest (V %.2f)", m.sel.key(), m.sel.star.Vmag, brightest.star.Vmag)
+		}
+		seen[m.sel.key()] = true
+	}
+	if len(seen) != up {
+		t.Errorf("j reached %d stars, want each of the %d that are up once", len(seen), up)
+	}
+	if !seen[clicked.key()] {
+		t.Errorf("j never reached %s, which a click selects", clicked.shortLabel())
+	}
+	press('j')
+	if m.sel.key() != brightest.key() {
+		t.Errorf("j past the faintest selected %q, want the brightest again, %q", m.sel.key(), brightest.key())
+	}
+	press('j')
+	second := m.sel
+	press('k')
+	if m.sel.key() != brightest.key() {
+		t.Errorf("k from %q selected %q, want %q", second.key(), m.sel.key(), brightest.key())
+	}
+}

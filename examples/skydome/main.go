@@ -225,7 +225,18 @@ func (m *model) redraw(now time.Time) tea.Cmd {
 // planets, then the named navigational stars from the brightest. It starts from the first (or
 // last) when nothing is selected, or when the selected object has set, and wraps.
 func (m *model) stepSelection(d int) {
-	targets := selectableTargets(m.site(), m.at, m.limitMag())
+	m.stepThrough(selectableTargets(m.site(), m.at, m.limitMag()), d)
+}
+
+// stepStar moves the selection by d through every star that is up and within the magnitude limit,
+// named or not, from the brightest: the stars a click on the dome selects. It starts and wraps as
+// stepSelection does.
+func (m *model) stepStar(d int) {
+	m.stepThrough(starTargets(m.site(), m.at, m.limitMag()), d)
+}
+
+// stepThrough moves the selection by d through targets, as stepSelection describes.
+func (m *model) stepThrough(targets []skySelection, d int) {
 	if len(targets) == 0 {
 		m.sel = skySelection{}
 		return
@@ -264,6 +275,10 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.stepSelection(1)
 		case "shift+tab":
 			m.stepSelection(-1)
+		case "j":
+			m.stepStar(1)
+		case "k":
+			m.stepStar(-1)
 		case ".", "right":
 			m.at = m.at.Add(15 * time.Minute)
 		case ",", "left":
@@ -320,6 +335,8 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	return m, tea.Batch(cmds...)
 }
 
+// Help lists the main keys, at most twelve (see celnav's): j and k, which walk every star that is
+// up, work but are not listed.
 func (m *model) Help() []key.Binding {
 	playLabel := "Pause"
 	if !m.playing {

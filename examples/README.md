@@ -13,7 +13,7 @@ These demos live in their own `examples/` Go module so Bubble Tea, Lipgloss, `nt
 
 ## Keys
 
-Every demo can be driven from the keyboard alone; the mouse is a second way to do the same things. `space` plays or pauses, `,` `.` and `[` `]` step time (`←` `→` too, except in `celnav`, where the arrows turn the 3D chart), `tab` and `shift+tab` select (an object in `skydome`, a star in `celnav`, a body in `zodiac`), `esc` clears the selection, and `q` quits. Each demo's other keys are in its footer and, in the browser, in the action bar.
+Every demo can be driven from the keyboard alone; the mouse is a second way to do the same things. `space` plays or pauses, `,` `.` and `[` `]` step time (`←` `→` too, except in `celnav`, where the arrows turn the 3D chart), `tab` and `shift+tab` select (an object in `skydome`, where `j` and `k` walk every star that is up, a star in `celnav`, a body in `zodiac`), `esc` clears the selection, and `q` quits. Each demo's other keys are in its footer and, in the browser, in the action bar.
 
 ## Running Natively
 

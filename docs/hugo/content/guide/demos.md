@@ -36,7 +36,7 @@ Every demo can be driven from the keyboard alone; the mouse is a second way to d
 | `l` | | cycle the labels | | |
 | `t` | | | jump to civil dusk | |
 | `f` | | | cycle the star filter | |
-| `j` `k` | | | scroll the star table | select the next or previous body |
+| `j` `k` | | select the next fainter or brighter star that is up, named or not | scroll the star table | select the next or previous body |
 | `v` | | | globe or sky sphere | |
 | `e` | | | cycle the globe's surface: photograph, toon, plain | |
 | arrows, `+` `-`, `o` | | | turn, zoom, switch the chart's projection | |
@@ -57,7 +57,7 @@ The curve is `Station.Height` sampled across the window, the markers are `Statio
 
 <img class="poster" src="../../images/skydome.png" alt="A planisphere of the SKY2000 stars with the planets">
 
-One `astro.StarFrame` per frame projects the whole catalog with `ForEachCatalogStar`, colored by `astro.StarRGB`. Click any star or planet to inspect it, and drag or scroll to turn the sky through time. See [Planets and stars]({{< relref "planets-stars" >}}).
+One `astro.StarFrame` per frame projects the whole catalog with `ForEachCatalogStar`, colored by `astro.StarRGB`. Click any star or planet to inspect it, or walk to it with `tab` (the Sun, Moon, planets and named stars) or `j` and `k` (every star that is up), and drag or scroll to turn the sky through time. See [Planets and stars]({{< relref "planets-stars" >}}).
 
 ## Celestial Nav
 

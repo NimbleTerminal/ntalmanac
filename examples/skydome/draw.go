@@ -214,6 +214,18 @@ func selectableTargets(site sitePreset, at time.Time, limitMag float64) []skySel
 	return out
 }
 
+// starTargets lists every star a click on the dome can select: those above the horizon and within
+// limitMag, named or not, brightest first.
+func starTargets(site sitePreset, at time.Time, limitMag float64) []skySelection {
+	var out []skySelection
+	astro.NewStarFrame(at, site.Lat, site.Lon).ForEachCatalogStar(limitMag, func(s astro.Star, _, _, up float64) {
+		if up > 0 {
+			out = append(out, skySelection{kind: "star", star: s})
+		}
+	})
+	return out
+}
+
 func cardRowTarget(site sitePreset, at time.Time, limitMag float64, hasSel bool, imgX, imgY float64) (action string, sel skySelection) {
 	if imgX < domeCardX || imgX > domeW-16 || imgY < 16 || imgY > domeH-16 {
 		return "", skySelection{}
