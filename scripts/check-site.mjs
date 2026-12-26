@@ -17,8 +17,6 @@ const requiredFiles = [
   'booba/booba.js',
   'ntwebterm/ntwebterm.js',
   'ntwebterm/ghostty-vt.wasm',
-  'ghostty-web/ghostty-web.js',
-  'ghostty-web/ghostty-vt.wasm',
   ...demos.map((d) => `demos/${d}.wasm`),
 ];
 
