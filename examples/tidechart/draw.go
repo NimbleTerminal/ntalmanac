@@ -84,6 +84,42 @@ func meterLabel(m float64) string {
 	return fmt.Sprintf("%+.0fm", m)
 }
 
+// timeTicks returns the instants in [from, to] of the time gridlines: the start of each of loc's
+// days, as astro.LocalDay gives it, and every stepHours of the clock within the day. A day
+// whose midnight the clocks skip has its first line when they resume, and a mark they skip has
+// none.
+func timeTicks(from, to time.Time, stepHours int, loc *time.Location) []time.Time {
+	var ticks []time.Time
+	add := func(tk time.Time) {
+		if !tk.Before(from) && !tk.After(to) && (len(ticks) == 0 || tk.After(ticks[len(ticks)-1])) {
+			ticks = append(ticks, tk)
+		}
+	}
+	y, m, d := from.In(loc).Date()
+	for ; ; d++ { // days past the month's end run on into the following months
+		start, end := astro.LocalDay(y, m, d, loc)
+		if start.After(to) {
+			return ticks
+		}
+		add(start)
+		for h := stepHours; h < 24; h += stepHours {
+			if tk := time.Date(y, m, d, h, 0, 0, 0, loc); tk.Hour() == h && tk.After(start) && tk.Before(end) {
+				add(tk)
+			}
+		}
+	}
+}
+
+// tickLabel is what is written under the gridline at tk: the date at the start of one of loc's
+// days, and otherwise the clock.
+func tickLabel(tk time.Time, loc *time.Location) string {
+	lt := tk.In(loc)
+	if start, _ := astro.LocalDay(lt.Year(), lt.Month(), lt.Day(), loc); tk.Equal(start) {
+		return lt.Format("Jan 02")
+	}
+	return lt.Format("15:04")
+}
+
 func drawTideChart(st *tide.Station, loc *time.Location, at time.Time, datum string, windowHours int) *image.RGBA {
 	c := demohelp.NewCanvas(chartW, chartH, colBg)
 
@@ -165,20 +201,10 @@ func drawTideChart(st *tide.Station, loc *time.Location, at time.Time, datum str
 	if windowHours > 24 {
 		stepHours = 12
 	}
-	localStart := tStart.In(loc)
-	firstTick := time.Date(localStart.Year(), localStart.Month(), localStart.Day(), (localStart.Hour()/stepHours)*stepHours, 0, 0, 0, loc)
-	for tk := firstTick; !tk.After(tEnd); tk = tk.Add(time.Duration(stepHours) * time.Hour) {
-		if tk.Before(tStart) {
-			continue
-		}
+	for _, tk := range timeTicks(tStart, tEnd, stepHours, loc) {
 		x := int(math.Round(xOf(tk)))
 		c.Line(float64(x), float64(plotY0), float64(x), float64(plotY1), 1.0, colGrid)
-		lt := tk.In(loc)
-		lbl := lt.Format("15:04")
-		if lt.Hour() == 0 {
-			lbl = lt.Format("Jan 02")
-		}
-		c.Text(x, plotY1+8, 1, 0, lbl, colMuted)
+		c.Text(x, plotY1+8, 1, 0, tickLabel(tk, loc), colMuted)
 	}
 
 	// 4. Filled water column under the harmonic curve + antialiased curve stroke.
@@ -318,9 +344,11 @@ func textTideChart(st *tide.Station, loc *time.Location, at time.Time, datum str
 		fmt.Fprintf(&b, "%+5.1fm │%s│\n", lvl, strings.Join(grid[r], ""))
 	}
 	fmt.Fprintf(&b, "       └%s┘\n", strings.Repeat("─", w))
+	// The window's start under the plot's left edge, the cursor's time centered under the cursor,
+	// and the window's end under the right edge. Each is five characters.
 	fmt.Fprintf(&b, "        %-*s%s%*s",
-		w/3, tStart.In(loc).Format("15:04"),
+		nowCol-2, tStart.In(loc).Format("15:04"),
 		at.In(loc).Format("15:04"),
-		w-w/3-5, tStart.Add(span).In(loc).Format("15:04"))
+		w-(nowCol-2)-5, tStart.Add(span).In(loc).Format("15:04"))
 	return b.String()
 }

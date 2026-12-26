@@ -13,6 +13,7 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
+	"nimbleterminal.dev/ntalmanac/astro"
 	"nimbleterminal.dev/ntalmanac/tide"
 )
 
@@ -102,6 +103,121 @@ func TestDrawAndModelTransitions(t *testing.T) {
 }
 
 // Event times are rounded to the minute, as the CLI and NOAA print them, not truncated.
+// The time gridlines keep to the clock across a daylight-saving change: every third hour on the
+// hour, with each day's midnight among them for its date label.
+func TestTimeTicksAcrossDaylightSaving(t *testing.T) {
+	ny, err := time.LoadLocation("America/New_York")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		name     string
+		from     time.Time // the clocks change at 02:00 the next morning
+		step     int
+		midnight int // the midnights in the three days from from
+	}{
+		{"spring forward, 3h", time.Date(2026, 3, 7, 12, 0, 0, 0, ny), 3, 3},
+		{"fall back, 3h", time.Date(2026, 10, 31, 12, 0, 0, 0, ny), 3, 3},
+		{"spring forward, 12h", time.Date(2026, 3, 7, 12, 0, 0, 0, ny), 12, 3},
+		{"fall back, 12h", time.Date(2026, 10, 31, 12, 0, 0, 0, ny), 12, 3},
+	} {
+		ticks := timeTicks(c.from, c.from.Add(72*time.Hour), c.step, ny)
+		midnights := 0
+		for i, tk := range ticks {
+			l := tk.In(ny)
+			if l.Hour()%c.step != 0 || l.Minute() != 0 || l.Second() != 0 {
+				t.Errorf("%s: tick %d is at %s, not on a %d-hour mark of the clock", c.name, i, l.Format("Jan 02 15:04 MST"), c.step)
+			}
+			if i > 0 && !tk.After(ticks[i-1]) {
+				t.Errorf("%s: tick %d (%s) is not after tick %d (%s)", c.name, i, l, i-1, ticks[i-1].In(ny))
+			}
+			if l.Hour() == 0 {
+				midnights++
+			}
+		}
+		if midnights != c.midnight {
+			t.Errorf("%s: %d ticks at midnight in three days, want %d", c.name, midnights, c.midnight)
+		}
+	}
+}
+
+// Each date's gridline, the one labeled with the date, is at the start of that day as
+// astro.LocalDay gives it: when the clocks resume where they skip midnight, and the first
+// midnight where they repeat it.
+func TestTimeTicksMarkEachLocalDay(t *testing.T) {
+	for _, c := range []struct {
+		zone   string
+		y      int
+		m      time.Month
+		d      int
+		label  string
+		clocks string
+	}{
+		{"America/New_York", 2026, 3, 9, "Mar 09", "midnight the day after the clocks go forward"},
+		{"America/Santiago", 2026, 9, 6, "Sep 06", "00:00 on to 01:00"},
+		{"Asia/Amman", 2021, 10, 29, "Oct 29", "01:00 back to 00:00"},
+	} {
+		loc, err := time.LoadLocation(c.zone)
+		if err != nil {
+			t.Fatal(err)
+		}
+		start, _ := astro.LocalDay(c.y, c.m, c.d, loc)
+		ticks := timeTicks(start.Add(-30*time.Hour), start.Add(30*time.Hour), 3, loc)
+		found := false
+		for i, tk := range ticks {
+			if i > 0 && !tk.After(ticks[i-1]) {
+				t.Errorf("%s: tick %d (%s) is not after tick %d (%s)", c.zone, i, tk, i-1, ticks[i-1])
+			}
+			if tk.Equal(start) {
+				found = true
+			}
+			if got, isStart := tickLabel(tk, loc), tk.Equal(start); isStart && got != c.label {
+				t.Errorf("%s: the tick at the start of the day is labeled %q, want %q", c.zone, got, c.label)
+			} else if !isStart && got == c.label {
+				t.Errorf("%s: the tick at %s is labeled %q, the date's label", c.zone, tk.In(loc), got)
+			}
+		}
+		if !found {
+			t.Errorf("%s (%s): no tick at the start of %d-%02d-%02d, %s", c.zone, c.clocks, c.y, c.m, c.d, start.In(loc))
+		}
+	}
+}
+
+// In the text view the time of the cursor is written under the cursor, and the times of the
+// window's two ends under its two ends.
+func TestTextChartTimeLabels(t *testing.T) {
+	m := mustNewModel(t)
+	for _, cols := range []int{70, 100, 140} {
+		lines := strings.Split(ansi.Strip(textTideChart(m.station, m.loc, m.at, tide.MLLW, 24, cols, 24)), "\n")
+		cursor := -1
+		for _, l := range lines {
+			if i := strings.Index(l, "◆"); i >= 0 {
+				cursor = len([]rune(l[:i]))
+			}
+		}
+		if cursor < 0 {
+			t.Fatalf("%d columns: no cursor in\n%s", cols, strings.Join(lines, "\n"))
+		}
+		axis, labels := lines[len(lines)-2], lines[len(lines)-1]
+		left, right := len([]rune(axis[:strings.Index(axis, "└")])), len([]rune(axis))-1
+		at := m.at.In(m.loc).Format("15:04")
+		i := strings.Index(labels, at)
+		if i < 0 {
+			t.Fatalf("%d columns: no %s in %q", cols, at, labels)
+		}
+		if mid := len([]rune(labels[:i])) + len(at)/2; mid != cursor {
+			t.Errorf("%d columns: %s is centered on column %d, the cursor is in column %d", cols, at, mid, cursor)
+		}
+		start := m.at.Add(-12 * time.Hour).In(m.loc).Format("15:04")
+		if got := len([]rune(labels[:strings.Index(labels, start)])); got != left+1 {
+			t.Errorf("%d columns: the start time begins in column %d, the plot in column %d", cols, got, left+1)
+		}
+		if got := len([]rune(labels)) - 1; got != right-1 {
+			t.Errorf("%d columns: the end time ends in column %d, the plot in column %d", cols, got, right-1)
+		}
+	}
+}
+
 func TestEventClockRounds(t *testing.T) {
 	m := mustNewModel(t)
 	for _, c := range []struct {
