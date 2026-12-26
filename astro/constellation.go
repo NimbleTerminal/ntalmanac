@@ -47,7 +47,8 @@ type boundaryRow struct {
 }
 
 // ConstellationTable holds caller-supplied B1875 boundaries. A parsed table
-// may be shared among goroutines. Its zero value yields an empty Constellation.
+// may be shared among goroutines. Its zero value, and a nil *ConstellationTable,
+// have no boundaries: every lookup yields an empty Constellation.
 type ConstellationTable struct {
 	rows []boundaryRow
 }
@@ -117,6 +118,9 @@ func precessionMatrix(jde float64) [9]float64 {
 
 // constellationB1875 looks a B1875.0 unit vector up in Roman's table.
 func (table *ConstellationTable) constellationB1875(x, y, z float64) Constellation {
+	if table == nil {
+		return Constellation{}
+	}
 	ra := norm360(math.Atan2(y, x)*rad2deg) / 15 // hours
 	dec := math.Asin(math.Max(-1, math.Min(1, z))) * rad2deg
 	for _, r := range table.rows {

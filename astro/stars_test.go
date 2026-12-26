@@ -254,3 +254,36 @@ func TestStarRGBAndPlanetsAPI(t *testing.T) {
 		t.Error("Planet(Pluto) succeeded, want error")
 	}
 }
+
+// No star is at least as bright as a magnitude that is not a number.
+func TestStarsNaNMagnitude(t *testing.T) {
+	if got := Stars(math.NaN()); len(got) != 0 {
+		t.Errorf("Stars(NaN) returned %d stars, want none", len(got))
+	}
+	n := 0
+	NewStarFrame(time.Date(2026, 6, 12, 2, 0, 0, 0, time.UTC), stamfordLat, stamfordLon).
+		ForEachCatalogStar(math.NaN(), func(Star, float64, float64, float64) { n++ })
+	if n != 0 {
+		t.Errorf("ForEachCatalogStar(NaN) visited %d stars, want none", n)
+	}
+	if all := Stars(math.Inf(1)); len(all) != len(Stars(MaxCatalogMagnitude)) {
+		t.Errorf("Stars(+Inf) returned %d stars, want the whole catalog", len(all))
+	}
+}
+
+// A nil table has no boundaries, like the zero value: every lookup is the empty Constellation.
+func TestNilConstellationTable(t *testing.T) {
+	var table *ConstellationTable
+	at := time.Date(2026, 6, 12, 0, 0, 0, 0, time.UTC)
+	vega, _ := StarByName("Vega")
+	for name, got := range map[string]Constellation{
+		"ConstellationJ2000":  table.ConstellationJ2000(279.2, 38.8),
+		"ConstellationOfDate": table.ConstellationOfDate(279.2, 38.8, at),
+		"Constellation":       table.Constellation(SunEcliptic(at), at),
+		"StarConstellation":   table.StarConstellation(vega),
+	} {
+		if got != (Constellation{}) {
+			t.Errorf("%s on a nil table = %+v, want the empty Constellation", name, got)
+		}
+	}
+}

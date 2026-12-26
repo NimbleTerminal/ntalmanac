@@ -251,12 +251,14 @@ func loadCatalog() {
 }
 
 // Stars returns a fresh slice of all embedded SKY2000 catalog stars brighter than or equal to
-// maxVmag (up to MaxCatalogMagnitude = 6.5), sorted brightest-first by visual magnitude.
+// maxVmag (up to MaxCatalogMagnitude = 6.5), sorted brightest-first by visual magnitude. A maxVmag
+// that is not a number selects none.
 func Stars(maxVmag float64) []Star {
 	loadCatalog()
-	// Catalog is sorted ascending by quantized Vmag (0.01 mag).
+	// Catalog is sorted ascending by quantized Vmag (0.01 mag). Not "Vmag > maxVmag", which is
+	// false of every star when maxVmag is NaN.
 	limit := sort.Search(len(catalogAll), func(i int) bool {
-		return catalogAll[i].star.Vmag > maxVmag
+		return !(catalogAll[i].star.Vmag <= maxVmag)
 	})
 	if limit == 0 {
 		return nil
@@ -286,8 +288,8 @@ func StarByName(name string) (Star, bool) {
 	return s, ok
 }
 
-// starApparentJ2000Unit computes the J2000 unit direction of (ra, dec, pmRA, pmDec) after Julian
-// years dtYears of proper motion and annual stellar aberration aberr.
+// starUnitFromFields computes the J2000 unit direction of s after Julian years dtYears of proper
+// motion and annual stellar aberration aberr.
 func starUnitFromFields(s Star, dtYears float64, aberr [3]float64) (float64, float64, float64) {
 	ca, sa := cosd(s.RA), sind(s.RA)
 	cd, sd := cosd(s.Dec), sind(s.Dec)
@@ -396,7 +398,8 @@ func (f StarFrame) Position(s Star) Position {
 
 // ForEachCatalogStar calls fn for every embedded SKY2000 star with Vmag <= maxVmag (in
 // brightest-first order), passing its apparent local horizon unit vector (east, north, up). It
-// allocates no memory after the one-time catalog initialization.
+// allocates no memory after the one-time catalog initialization. A maxVmag that is not a number
+// selects none.
 func (f StarFrame) ForEachCatalogStar(maxVmag float64, fn func(s Star, east, north, up float64)) {
 	loadCatalog()
 	dt := f.dtYears
@@ -404,7 +407,7 @@ func (f StarFrame) ForEachCatalogStar(maxVmag float64, fn func(s Star, east, nor
 	m := f.enu
 	for i := 0; i < len(catalogAll); i++ {
 		cs := &catalogAll[i]
-		if cs.star.Vmag > maxVmag {
+		if !(cs.star.Vmag <= maxVmag) { // also when maxVmag is NaN
 			break
 		}
 		x := float64(cs.vx*dt) + cs.ux + ax
