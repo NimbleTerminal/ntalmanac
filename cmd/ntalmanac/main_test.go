@@ -142,6 +142,23 @@ func TestCLIRepeatedMidnight(t *testing.T) {
 	}
 }
 
+// A table that would run past the years predictions cover prints none of it.
+func TestCLIDatesOutsidePredictionYears(t *testing.T) {
+	for _, args := range [][]string{
+		{"-date", "7000-01-01"},
+		{"-date", "6999-12-31", "-days", "2"},
+		{"-date", "6999-12-31", "-days", "2", "-at", "12:00"},
+	} {
+		out, errOut, code := runCLIIn(t, time.UTC, args...)
+		if code == 0 || out != "" || !strings.Contains(errOut, "-3000 to 6999") {
+			t.Errorf("%q: exit %d, stdout %q, stderr %q; want an error giving the years covered and no table", args, code, out, errOut)
+		}
+	}
+	if out, errOut, code := runCLIIn(t, time.UTC, "-date", "6999-12-31"); code != 0 || errOut != "" || len(tideRows(out)) < 3 {
+		t.Errorf("the last day covered: exit %d, stderr %q, stdout %q", code, errOut, out)
+	}
+}
+
 // Days either side of a skipped midnight each get their own block, and together they list every
 // extreme once.
 func TestCLIDaysAcrossMidnightGap(t *testing.T) {

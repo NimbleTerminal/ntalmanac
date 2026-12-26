@@ -141,8 +141,9 @@ func FuzzTidePredictions(f *testing.F) {
 
 	st := Stamford()
 	datums := []string{"", MLLW, MSL, MHW, MHHW, MLW, NAVD88, STND, LAT, HAT}
-	const minUnix = -62135596800 // 0001-01-01T00:00:00Z
-	const maxUnix = 253402300799 // 9999-12-31T23:59:59Z
+	// The years predictions cover, less the longest window asked for below.
+	minUnix := rangeStart.Unix()
+	maxUnix := rangeEnd.Add(-96 * time.Hour).Unix()
 
 	f.Fuzz(func(t *testing.T, unixSec int64, nsec int32, windowHours uint16, datumIdx uint8) {
 		if unixSec < minUnix || unixSec > maxUnix {

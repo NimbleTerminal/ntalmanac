@@ -80,7 +80,10 @@ const d2r, r2d = math.Pi / 180, 180 / math.Pi
 
 // astroAt evaluates the astronomical arguments at t. The difference between
 // TT and UT (about a minute) is ignored; it moves the fastest argument, s,
-// by under 0.01°.
+// by under 0.01°. The polynomials are evaluated within 50 centuries of J2000
+// and held at that limit beyond it; Height, State and Extremes refuse an
+// instant outside the years it spans (minYear to maxYear), so the limit is
+// reached only by the scan margins at those ends.
 func astroAt(t time.Time) *astro {
 	t = t.UTC()
 	hoursFromJ2000 := float64(t.Unix()-j2000.Unix())/3600 + float64(t.Nanosecond())/3.6e12

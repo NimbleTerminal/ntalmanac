@@ -146,6 +146,16 @@ func run(args []string, stdout, stderr io.Writer, now func() time.Time, local *t
 		first = dateOf(t)
 	}
 
+	// The library predicts for a limited span of years. Check the table's first and last instants
+	// before writing any part of it.
+	if _, err = st.Height(first.start(loc), *datum); err == nil {
+		_, err = st.Height(first.add(*days).start(loc).Add(-time.Nanosecond), *datum)
+	}
+	if err != nil {
+		fmt.Fprintf(stderr, "%v\n", err)
+		return 1
+	}
+
 	var sightHM time.Time
 	hasSight := *atClock != ""
 	if hasSight {

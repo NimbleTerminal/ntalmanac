@@ -309,3 +309,61 @@ func TestEmptyDatumIsMLLW(t *testing.T) {
 		t.Errorf("Extremes: %q gives %v, %v; MLLW gives %v", "", eE, errE, eM)
 	}
 }
+
+// Predictions cover the years the astronomical arguments are evaluated for, -3000 to 6999. An
+// instant outside them is an error that names it, not a number from arguments held at the limit.
+func TestPredictionYearRange(t *testing.T) {
+	s := Stamford()
+	for _, at := range []time.Time{
+		time.Date(-3001, 12, 31, 23, 59, 59, 0, time.UTC),
+		time.Date(7000, 1, 1, 0, 0, 0, 0, time.UTC),
+		time.Date(9000, 6, 1, 12, 0, 0, 0, time.UTC),
+		time.Date(20000, 6, 1, 12, 0, 0, 0, time.UTC),
+	} {
+		want := at.Format(time.RFC3339)
+		if h, err := s.Height(at, ""); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("Height(%s) = %v, %v; want an error naming the instant", want, h, err)
+		}
+		if st, err := s.State(at, ""); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("State(%s) = %+v, %v; want an error naming the instant", want, st, err)
+		}
+		if evs, err := s.Extremes(at, at.Add(24*time.Hour), ""); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("Extremes from %s = %d events, %v; want an error naming the instant", want, len(evs), err)
+		}
+		if evs, err := s.Extremes(at.Add(-24*time.Hour), at.Add(time.Second), ""); err == nil {
+			t.Errorf("Extremes to %s = %d events; want an error", at.Add(time.Second).Format(time.RFC3339), len(evs))
+		}
+	}
+	// The first and the last instants covered, and a day at each end.
+	first := time.Date(-3000, 1, 1, 0, 0, 0, 0, time.UTC)
+	end := time.Date(7000, 1, 1, 0, 0, 0, 0, time.UTC)
+	for _, at := range []time.Time{first, time.Date(1, 1, 1, 0, 0, 0, 0, time.UTC), end.Add(-time.Nanosecond)} {
+		if _, err := s.Height(at, ""); err != nil {
+			t.Errorf("Height(%s): %v", at.Format(time.RFC3339), err)
+		}
+		if st, err := s.State(at, ""); err != nil || st.Prev.Time.After(at) || !st.Next.Time.After(at) {
+			t.Errorf("State(%s) = %+v, %v", at.Format(time.RFC3339), st, err)
+		}
+	}
+	for _, from := range []time.Time{first, end.Add(-24 * time.Hour)} {
+		if evs, err := s.Extremes(from, from.Add(24*time.Hour), ""); err != nil || len(evs) < 3 {
+			t.Errorf("Extremes for the day from %s = %d events, %v", from.Format(time.RFC3339), len(evs), err)
+		}
+	}
+}
+
+// Extremes scans every ten minutes of its range, so a range of centuries, which is a mistake
+// more often than a request, is an error instead of minutes of work.
+func TestExtremesSpanLimit(t *testing.T) {
+	s := Stamford()
+	from := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	for _, to := range []time.Time{from.AddDate(101, 0, 0), time.Date(6999, 1, 1, 0, 0, 0, 0, time.UTC)} {
+		if evs, err := s.Extremes(from, to, ""); err == nil || !strings.Contains(err.Error(), "100 years") {
+			t.Errorf("Extremes over %s to %s = %d events, %v; want an error giving the 100-year limit",
+				from.Format(time.RFC3339), to.Format(time.RFC3339), len(evs), err)
+		}
+	}
+	if evs, err := s.Extremes(from, from.AddDate(1, 0, 0), ""); err != nil || len(evs) < 1400 {
+		t.Errorf("Extremes over a year = %d events, %v", len(evs), err)
+	}
+}

@@ -50,11 +50,17 @@ const (
 	fineStep = time.Minute
 	// refineTo is the bisection tolerance on an extreme's time.
 	refineTo = time.Millisecond
+	// maxExtremesSpan is the longest range Extremes scans: 100 years.
+	maxExtremesSpan = 100 * 366 * 24 * time.Hour
 )
 
 // Extremes returns the high and low waters in the half-open range [from, to),
 // in time order, with heights in meters above datum ("" means MLLW). A range shorter than a
-// tidal cycle may return none. It is an error for from to be after to.
+// tidal cycle may return none. It is an error for from to be after to, for
+// either to be outside the years -3000 to 6999 (see Height; to may be the end
+// of 6999), or for the range to be longer than 100 years: the scan below
+// takes seconds for a century, and a longer range is more often a mistake
+// than a request.
 //
 // Extremes are zeros of the analytic derivative of the harmonic sum. The
 // derivative is sampled every ten minutes. A root can hide between two
@@ -97,6 +103,21 @@ func (s *Station) Extremes(from, to time.Time, datum string) ([]Event, error) {
 	if err != nil {
 		return nil, err
 	}
+	if err := checkInstant(from); err != nil {
+		return nil, err
+	}
+	if to.After(rangeEnd) {
+		return nil, outOfRange(to)
+	}
+	if to.Sub(from) > maxExtremesSpan {
+		return nil, fmt.Errorf("tide: Extremes range is longer than 100 years: %s to %s", from.UTC().Format(time.RFC3339), to.UTC().Format(time.RFC3339))
+	}
+	return s.extremes(from, to, off)
+}
+
+// extremes is Extremes for a range already checked (from is not after to),
+// with heights less off, the datum's height above MSL.
+func (s *Station) extremes(from, to time.Time, off float64) ([]Event, error) {
 	from, to = from.UTC(), to.UTC()
 	// Check every constituent once, so the scan below can ignore errors.
 	if _, _, err := s.harmonic(yearConstants(from.Year()), from); err != nil {
