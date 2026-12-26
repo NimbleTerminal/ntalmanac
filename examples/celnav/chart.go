@@ -195,27 +195,17 @@ func latLonLabel(p [3]float64) string {
 
 // sunGeo returns the Sun's geographic position at t: the place where it is overhead.
 func sunGeo(t time.Time) [3]float64 {
-	// Found from altitudes alone: the latitude is the Sun's altitude at the north pole, and the
-	// longitude is where on the equator the Sun stands highest.
-	dec := astro.Sun(t, 90, 0).Altitude // refraction is under 0.01° of this except near the horizon
-	best, bestAlt := 0.0, -91.0
-	for lon := -180.0; lon < 180; lon += 0.5 {
-		if a := astro.Sun(t, 0, lon).Altitude; a > bestAlt {
-			best, bestAlt = lon, a
-		}
-	}
-	for lon := best - 0.5; lon <= best+0.5; lon += 0.01 {
-		if a := astro.Sun(t, 0, lon).Altitude; a > bestAlt {
-			best, bestAlt = lon, a
-		}
-	}
-	return onSphere(dec, best)
+	return geoPosition(equatorial(astro.SunEcliptic(t), t))
 }
 
-// moonEquatorial returns the Moon's Greenwich hour angle and declination at t, in degrees, from
-// its ecliptic place and the mean obliquity of the ecliptic (the library does not export them).
+// moonEquatorial returns the Moon's Greenwich hour angle and declination at t, in degrees.
 func moonEquatorial(t time.Time) (gha, dec float64) {
-	e := astro.MoonEcliptic(t)
+	return equatorial(astro.MoonEcliptic(t), t)
+}
+
+// equatorial returns the Greenwich hour angle and declination, in degrees, of a body at ecliptic
+// place e at t, by the mean obliquity of the ecliptic (the library does not export them).
+func equatorial(e astro.Ecliptic, t time.Time) (gha, dec float64) {
 	centuries := (float64(t.Unix())/86400 + 2440587.5 - 2451545) / 36525
 	eps := rad(23.439291 - 0.0130042*centuries)
 	lon, lat := rad(e.Longitude), rad(e.Latitude)

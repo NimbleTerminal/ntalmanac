@@ -17,6 +17,7 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"github.com/NimbleMarkets/ntcharts3d"
 	"github.com/charmbracelet/x/ansi"
+	nt3dmath "nimbleterminal.dev/nt3d/math"
 	"nimbleterminal.dev/ntalmanac/astro"
 )
 
@@ -302,6 +303,25 @@ func TestCirclesOfEqualAltitude(t *testing.T) {
 	sun := sunGeo(m.at)
 	if alt := astro.Sun(m.at, math.Asin(sun[2])*180/math.Pi, math.Atan2(sun[1], sun[0])*180/math.Pi).Altitude; alt < 89.9 {
 		t.Errorf("the Sun is at altitude %.2f° at %s", alt, latLonLabel(sun))
+	}
+}
+
+// At an equinox the Sun is overhead on the equator. Its altitude at the pole is no measure of that:
+// refraction lifts a Sun on the horizon by half a degree.
+func TestSunGeoAtEquinox(t *testing.T) {
+	seasons, err := astro.Seasons(2026)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, s := range []astro.Season{seasons[0], seasons[2]} {
+		sun := sunGeo(s.Time)
+		lat, lon := math.Asin(sun[2])*180/math.Pi, math.Atan2(sun[1], sun[0])*180/math.Pi
+		if math.Abs(lat) > 0.01 {
+			t.Errorf("%s: the Sun is overhead at latitude %+.3f°, want the equator", s.Kind, lat)
+		}
+		if alt := astro.Sun(s.Time, lat, lon).Altitude; alt < 89.98 {
+			t.Errorf("%s: the Sun is at altitude %.3f° at %s", s.Kind, alt, latLonLabel(sun))
+		}
 	}
 }
 
@@ -763,6 +783,54 @@ func TestCelNavShiftDragSlides(t *testing.T) {
 	}
 	if got.Target != want || got.Beta != before.Beta {
 		t.Errorf("a shift-drag 3 columns right moved the target to %v and the azimuth by %+.1f°, want %v and 0", got.Target, got.Beta-before.Beta, want)
+	}
+}
+
+// Shift with an arrow slides the scene as a shift-drag that way does, so the keyboard can do what
+// the mouse can, and the opposite arrow slides it back.
+func TestCelNavShiftArrowsSlide(t *testing.T) {
+	m := mustNewModel(t)
+	defer m.close()
+	m.Update(tea.WindowSizeMsg{Width: 110, Height: 32})
+	m.Update(tea.KeyPressMsg{Code: ' ', Text: " "})
+	before := waitForChart(t, m)
+	length := func(v nt3dmath.Vec3) float64 { return math.Sqrt(float64(v.Dot(v))) }
+	// The way a shift-drag from column 20, row 10 slides the target.
+	dragged := func(x, y int) nt3dmath.Vec3 {
+		m.Update(tea.MouseClickMsg{X: 20, Y: 10, Button: tea.MouseLeft})
+		m.Update(tea.MouseMotionMsg{X: x, Y: y, Button: tea.MouseLeft, Mod: tea.ModShift})
+		m.Update(tea.MouseReleaseMsg{X: x, Y: y, Button: tea.MouseLeft})
+		d := m.chart.Camera().Target.Sub(before.Target)
+		m.chart.SetCamera(before)
+		return d
+	}
+	for _, c := range []struct {
+		name      string
+		key, back rune
+		drag      nt3dmath.Vec3
+	}{
+		{"shift+right", tea.KeyRight, tea.KeyLeft, dragged(23, 10)},
+		{"shift+left", tea.KeyLeft, tea.KeyRight, dragged(17, 10)},
+		{"shift+up", tea.KeyUp, tea.KeyDown, dragged(20, 8)},
+		{"shift+down", tea.KeyDown, tea.KeyUp, dragged(20, 12)},
+	} {
+		m.Update(tea.KeyPressMsg{Code: c.key, Mod: tea.ModShift})
+		got := m.chart.Camera()
+		slid := got.Target.Sub(before.Target)
+		if length(slid) < 1e-3 {
+			t.Errorf("%s did not slide the scene", c.name)
+			continue
+		}
+		if cos := float64(slid.Dot(c.drag)) / (length(slid) * length(c.drag)); cos < 0.999 {
+			t.Errorf("%s slid the target by %v, not the way a shift-drag does (%v)", c.name, slid, c.drag)
+		}
+		if got.Alpha != before.Alpha || got.Beta != before.Beta || got.Distance != before.Distance {
+			t.Errorf("%s turned or zoomed the camera: %+v, was %+v", c.name, got, before)
+		}
+		m.Update(tea.KeyPressMsg{Code: c.back, Mod: tea.ModShift})
+		if off := length(m.chart.Camera().Target.Sub(before.Target)); off > 1e-5 {
+			t.Errorf("%s and its opposite left the target %g away", c.name, off)
+		}
 	}
 }
 

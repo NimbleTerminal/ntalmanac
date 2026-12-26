@@ -20,6 +20,7 @@ import (
 	"charm.land/lipgloss/v2"
 	"github.com/NimbleMarkets/ntcharts3d"
 	zone "github.com/lrstanley/bubblezone/v2"
+	nt3dmath "nimbleterminal.dev/nt3d/math"
 	"nimbleterminal.dev/ntalmanac/astro"
 	"nimbleterminal.dev/ntalmanac/examples/internal/demohelp"
 	"nimbleterminal.dev/ntalmanac/tide"
@@ -455,6 +456,14 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			cmds = append(cmds, m.zoom(keyZoom))
 		case "-", "_":
 			cmds = append(cmds, m.zoom(1/keyZoom))
+		case "shift+left":
+			cmds = append(cmds, m.pan(-1, 0))
+		case "shift+right":
+			cmds = append(cmds, m.pan(1, 0))
+		case "shift+up":
+			cmds = append(cmds, m.pan(0, -1))
+		case "shift+down":
+			cmds = append(cmds, m.pan(0, 1))
 		case "o":
 			// The other projection may keep the camera farther off: it backs away first, in the
 			// projection it is in, and then the chart changes projection.
@@ -549,6 +558,29 @@ func (m *model) zoom(factor float64) tea.Cmd {
 	return m.zoomTo(c.Distance*factor, m.minDistance(c.Projection))
 }
 
+// panStep is how far one press of shift and an arrow slides the scene, as a part of the height of
+// the view.
+const panStep = 1.0 / 16
+
+// pan slides the scene panStep to the right (dx) and down (dy) the screen, as a shift-drag that
+// way does: the chart slides for the mouse alone, so the workbench gives it keys.
+func (m *model) pan(dx, dy float64) tea.Cmd {
+	cam := m.chart.Camera()
+	// The camera looks at its target from elevation Alpha and azimuth Beta, with z up.
+	a, b := rad(cam.Alpha), rad(cam.Beta)
+	forward := nt3dmath.Vec3{X: float32(-math.Cos(a) * math.Cos(b)), Y: float32(-math.Cos(a) * math.Sin(b)), Z: float32(-math.Sin(a))}
+	right := forward.Cross(nt3dmath.Vec3{Z: 1}).Normalize()
+	up := right.Cross(forward)
+	height := cam.Distance // of the view, at the target
+	if cam.Projection == ntcharts3d.Perspective {
+		height *= 2 * math.Tan(math.Pi/8)
+	}
+	step := float32(height * panStep)
+	// The scene goes with the pointer, so the target goes against it across the screen.
+	cam.Target = cam.Target.Add(right.Scale(-float32(dx) * step)).Add(up.Scale(float32(dy) * step))
+	return m.chart.SetCamera(cam)
+}
+
 // wheel zooms the chart for a wheel event over it. A sideways wheel does nothing there.
 func (m *model) wheel(msg tea.MouseWheelMsg) tea.Cmd {
 	_, lay := m.render()
@@ -566,9 +598,9 @@ func (m *model) wheel(msg tea.MouseWheelMsg) tea.Cmd {
 }
 
 // Help lists the main keys. The browser's action bar carries the whole list, with the summary, in
-// one message of at most 2048 bytes, so it stops at twelve: the arrow keys and + - o (the chart),
-// k, and esc work but are not listed, and the globe view lists e (which only it uses) where the
-// sky view lists j.
+// one message of at most 2048 bytes, so it stops at twelve: the arrow keys, alone and with shift,
+// and + - o (the chart), k, and esc work but are not listed, and the globe view lists e (which
+// only it uses) where the sky view lists j.
 func (m *model) Help() []key.Binding {
 	playLabel := "Pause"
 	if !m.playing {

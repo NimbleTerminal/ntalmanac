@@ -40,6 +40,7 @@ Every demo can be driven from the keyboard alone; the mouse is a second way to d
 | `v` | | | globe or sky sphere | |
 | `e` | | | cycle the globe's surface: photograph, toon, plain | |
 | arrows, `+` `-`, `o` | | | turn, zoom, switch the chart's projection | |
+| `shift` with an arrow | | | slide the chart | |
 | `z` | | | | cycle the zodiac |
 | `a` | | | | cycle the sidereal convention |
 | `g` | pixels or text cells | pixels or text cells | | wheel or band |
@@ -74,7 +75,7 @@ The sextant workbench pairs `Station.State` with `astro.SiderealTime`, `astro.Pl
 
 **The sky from here.** Press `v` for the same moment seen from the deck: the horizon as a ring, the meridian arching overhead, the line toward the celestial pole, and every navigational star that is up, in its own color from `astro.StarRGB`. A line runs to each star of the fix, with its bearing drawn on the ground, so you can see why these three were chosen: they are spread around the compass.
 
-In both graphics the arrow keys or a drag turn the chart, `+` and `-` zoom, `o` switches between a flat and a perspective projection, and `tab` or a click on a star selects it and adds its circle or sight line. Hovering rings what is under the pointer and names it in the two lines under the chart, in the terminal's own type.
+In both graphics the arrow keys or a drag turn the chart, `shift` with an arrow or with a drag slides it, `+` and `-` zoom, `o` switches between a flat and a perspective projection, and `tab` or a click on a star selects it and adds its circle or sight line. Hovering rings what is under the pointer and names it in the two lines under the chart, in the terminal's own type.
 
 **The Moon.** The almanac box gives the Moon's phase, its distance, how much wider or narrower than average it looks, and its nearest perigee or apogee, and the Moon has a row in the table and a dot in both graphics, drawn larger the closer it is. When it is at least 95% lit and within 361,000 km the box says `SUPERMOON`; the word has no official definition, and that is this demo's. Press `n` to jump to the present moment. On the evening of 25 November 2026 it reads:
 
