@@ -222,15 +222,12 @@ func (c calDate) format(layout string) string {
 // String formats c as YYYY-MM-DD.
 func (c calDate) String() string { return c.format("2006-01-02") }
 
-// start returns the first instant of c in loc: its midnight, or, where loc's clocks skip midnight
-// (a daylight-saving change at 00:00), the end of that gap, which starts the zone period holding
-// c's noon. c ends where c.add(1) starts.
+// start returns the first instant of c in loc, as astro.LocalDay gives it: its midnight, the first
+// of two where loc's clocks repeat midnight, or the end of the gap where they skip it. c ends
+// where c.add(1) starts. It is the day astro's SunEvents and MoonEvents report on.
 func (c calDate) start(loc *time.Location) time.Time {
-	if t := time.Date(c.year, c.month, c.day, 0, 0, 0, 0, loc); dateOf(t) == c {
-		return t
-	}
-	t, _ := time.Date(c.year, c.month, c.day, 12, 0, 0, 0, loc).ZoneBounds()
-	return t
+	start, _ := astro.LocalDay(c.year, c.month, c.day, loc)
+	return start.In(loc)
 }
 
 // inPack reports whether the embedded pack lists station id.
@@ -275,8 +272,8 @@ func zoneName(loc *time.Location, t time.Time) string {
 // zone ends the header (see zoneLabel). Sun, moon and the sight at (when not zero) need the
 // station's position, so they print only when hasPos.
 func printDay(w io.Writer, st *tide.Station, day calDate, loc *time.Location, datum, zone string, hasPos bool, at time.Time) error {
-	start := day.start(loc)
-	events, err := st.Extremes(start, day.add(1).start(loc), datum)
+	start, end := astro.LocalDay(day.year, day.month, day.day, loc)
+	events, err := st.Extremes(start, end, datum)
 	if err != nil {
 		return err
 	}

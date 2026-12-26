@@ -109,6 +109,39 @@ func TestCLIMidnightInGap(t *testing.T) {
 	}
 }
 
+// Asia/Amman's clocks went from 01:00 back to 00:00 on 2021-10-29, so that day has two midnights
+// and starts at the first: an extreme in its first hour belongs to it, not to the day before.
+func TestCLIRepeatedMidnight(t *testing.T) {
+	amman := loadZone(t, "Asia/Amman")
+	first := time.Date(2021, 10, 28, 21, 0, 0, 0, time.UTC)  // 00:00 +03:00, the day's first midnight
+	second := time.Date(2021, 10, 28, 22, 0, 0, 0, time.UTC) // 00:00 +02:00, an hour into the day
+	for _, at := range []time.Time{first, second} {
+		if got := at.In(amman).Format("2006-01-02 15:04"); got != "2021-10-29 00:00" {
+			t.Fatalf("Asia/Amman: %s is %s, want 2021-10-29 00:00 (a repeated midnight)", at, got)
+		}
+	}
+	out, errOut, code := runCLI(t, "-tz", "Asia/Amman", "-date", "2021-10-28", "-days", "2")
+	if code != 0 || errOut != "" {
+		t.Fatalf("exit %d, stderr %q", code, errOut)
+	}
+	bs := blocks(out)
+	if len(bs) != 2 {
+		t.Fatalf("%d day blocks, want 2:\n%s", len(bs), out)
+	}
+	bounds := []time.Time{first.Add(-24 * time.Hour), first, time.Date(2021, 10, 30, 0, 0, 0, 0, amman)}
+	inFirstHour := extremeRows(t, defaultStation, first, second, amman)
+	if len(inFirstHour) == 0 {
+		t.Fatal("no extreme in the repeated hour: the fixture does not test the day's start")
+	}
+	for i, b := range bs {
+		want := extremeRows(t, defaultStation, bounds[i], bounds[i+1], amman)
+		if got := tideRows(b); !reflect.DeepEqual(got, want) {
+			t.Errorf("block %d tide rows\n%s\nwant the extremes from %s to %s\n%s", i, strings.Join(got, "\n"),
+				bounds[i].In(amman), bounds[i+1].In(amman), strings.Join(want, "\n"))
+		}
+	}
+}
+
 // Days either side of a skipped midnight each get their own block, and together they list every
 // extreme once.
 func TestCLIDaysAcrossMidnightGap(t *testing.T) {

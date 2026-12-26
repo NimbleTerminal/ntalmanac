@@ -241,7 +241,7 @@ Stamford Harbor (8469198) · 2026-06-12 (Fri) · heights m above MLLW
     …
 ```
 
-Times, the day boundaries, `-date` and `-at` use the system time zone unless `-tz` names an IANA zone, and print rounded to the minute (an event in the last 30 seconds of a day prints as `24:00`). Where a zone's clocks skip midnight, a day starts when they resume. The header ends with ` · times <zone>`, as in `… heights m above MLLW · times UTC`, except for a pack station whose display zone has its standard offset that year and changes its clocks that year exactly when NOAA's daylight-saving flag for the station, as NOAA publishes it, says it does. A station loaded with `-harcon` and `-datums` always gets the label. The moon phase line shows the phase at local noon; an absent event prints as `—`.
+Times, the day boundaries, `-date` and `-at` use the system time zone unless `-tz` names an IANA zone, and print rounded to the minute (an event in the last 30 seconds of a day prints as `24:00`). Where a zone's clocks skip midnight, a day starts when they resume, and where they repeat it, at the first (`astro.LocalDay`). The header ends with ` · times <zone>`, as in `… heights m above MLLW · times UTC`, except for a pack station whose display zone has its standard offset that year and changes its clocks that year exactly when NOAA's daylight-saving flag for the station, as NOAA publishes it, says it does. A station loaded with `-harcon` and `-datums` always gets the label. The moon phase line shows the phase at local noon; an absent event prints as `—`.
 
 ## Accuracy
 
