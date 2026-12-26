@@ -2,6 +2,26 @@
 
 Notable changes to [`ntalmanac`](https://github.com/NimbleTerminal/ntalmanac) (`nimbleterminal.dev/ntalmanac`) are recorded here. Versions follow Semantic Versioning; the API may change during the `v0.x` series.
 
+## [Unreleased]
+
+### Added
+
+- `astro.LocalDay(year, month, day, loc)` returns the bounds of a local calendar day as UTC instants: the day `SunEvents` and `MoonEvents` report on, and the range to give `Station.Extremes` for the same day. It starts at the first midnight where the clocks repeat midnight and where they resume where they skip it. `cmd/ntalmanac`, the guide's examples and `tidechart`'s time gridlines use it.
+
+### Fixed
+
+- `cmd/ntalmanac`: a day whose midnight the clocks repeat, by falling back across 00:00 in a zone east of Greenwich (Asia/Amman on 2021-10-29), now starts at the first midnight. Its first hour was listed under the day before.
+- `celnav`: the Sun's geographic position, the edge of daylight and the toon Earth's day and night no longer lean north by the refraction at the pole, up to 0.5° at an equinox.
+- `tidechart`: the time gridlines and their date labels stay on the clock's three- and twelve-hour marks across a daylight-saving change, and in the text view the cursor's time is written under the cursor.
+- `celnav`: `shift` with an arrow slides the 3D chart, as a `shift`-drag does.
+- `skydome`: `j` and `k` walk every star that is up, so the keyboard reaches the unnamed stars a click selects.
+
+### Changed
+
+- `tide`: `Height`, `State` and `Extremes` return an error for an instant outside the years −3000 to 6999, the span the astronomical arguments are evaluated for. They returned a number from arguments held at that limit. `Extremes` also returns an error for a range longer than 100 years, and `cmd/ntalmanac` checks a table's whole span before printing any of it.
+- `astro`: a nil `*time.Location` means UTC to `SunEvents` and `MoonEvents` (it panicked), `Stars` and `ForEachCatalogStar` select no star for a magnitude limit that is not a number (they selected all), and a nil `*ConstellationTable` yields the empty `Constellation` (it panicked).
+- The `examples/` module builds with Bubble Tea v2.4.1, `booba` v0.15.0, `ntpicture` v0.3.2, `ntcharts3d` v0.6.1 and `nt3d` v0.16.2. `booba-assets` no longer writes the legacy `ghostty-web/` directory into the gallery.
+
 ## [0.1.0] - 2026-12-15
 
 Initial release of `nimbleterminal.dev/ntalmanac`, a zero-dependency offline tide prediction and celestial almanac library for Go (`CGO_ENABLED=0`, native and `js/wasm`).
